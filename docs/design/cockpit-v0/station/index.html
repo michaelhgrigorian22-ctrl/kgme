@@ -224,6 +224,22 @@ body.calm .chibi{visibility:hidden}
 
 .chibi.portrait{overflow:hidden}
 html[data-render-profile] .chip-room{transform:none}
+/* CDH-0033 C. Existing HUD, pane, wall and chip tokens stay intact. */
+#logic-windows{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:5}
+#logic-windows>div{pointer-events:none}
+.logic-screen{position:absolute;box-sizing:border-box;width:256px;padding:8px;background:#0a0c10;color:#cfe6ef;border:1px solid var(--rule);border-radius:2px;box-shadow:0 0 8px rgba(57,208,255,.16);isolation:isolate;pointer-events:auto;user-select:text;backface-visibility:hidden}
+.logic-screen::before{content:"";position:absolute;inset:1px;z-index:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(207,230,239,.035) 0 1px,transparent 1px 4px)}
+.logic-screen .console-rows{position:relative;z-index:1;box-sizing:border-box;max-height:48px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#507584 #0a0c10;user-select:text;pointer-events:auto}
+.logic-screen[data-followed="true"] .console-rows{max-height:176px}
+.logic-screen .row{box-sizing:border-box;min-height:48px;cursor:text;background:#0a0c10;color:#cfe6ef;user-select:text}
+.logic-screen .row:first-child{border-top:0}
+.logic-screen:not([data-followed="true"]) .row .l1{flex-wrap:nowrap}
+.logic-screen .row .run,.logic-screen .row .l2,.logic-screen .row .life .q,.logic-screen .row .c-none{color:#b0c6d2}
+.logic-screen[data-followed="true"] .row .life .q{display:block}
+.logic-screen .empty{margin:0;padding:8px;color:#b0c6d2;font-size:11px;white-space:normal}
+.logic-screen .chibi{pointer-events:none}
+body.calm #logic-windows{display:none}
+@media(max-width:720px){#logic-windows{display:none}}
 </style>
 
 <div id="stage"><canvas id="gl" aria-hidden="true"></canvas></div><div id="labels"></div>
@@ -290,6 +306,7 @@ html[data-render-profile] .chip-room{transform:none}
 <script type="module">
 import * as THREE from 'three';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -423,6 +440,7 @@ function runClosed(run) {
 function chipFor(e) { if (e.status === 'refused') return ['refused', 'c-block']; if (e.class === 'blocking') return ['blocking', 'c-block']; if (e.class === 'transient' || e.class === 'advisory') return [e.class, 'c-amber']; if (e.kind === 'outcome' && e.status === 'ok') return ['ok', 'c-ok']; if (e.kind === 'intent') return ['—', 'c-none']; if (e.kind === 'approval') return ['approval', 'c-ok']; return ['—', 'c-none']; }
 
 // ---------------------------------------------------------------- the inhabited deck, with a small phone set
+let logicView=null;
 const stage=document.getElementById('stage');
 const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('gl'),antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -974,7 +992,7 @@ function syncPost(){
   if(dof){dof.camera=camera;dof.enabled=!phone&&!reduced&&profileReady&&Boolean(following);dof.uniforms.focus.value=cameraEye.distanceTo(target);dof.uniforms.aspect.value=camera.aspect;}
   document.documentElement.dataset.bloom=bloom.enabled?'on':'off';
 }
-function setMotion(value){reduced=value;syncPost();document.documentElement.dataset.motion=reduced?'reduced':'full';if(reduced&&profileReady){setPaused(true);settleCamera(performance.now());choreography?.tick();requestShadowUpdate();}}
+function setMotion(value){reduced=value;syncPost();document.documentElement.dataset.motion=reduced?'reduced':'full';if(reduced&&profileReady){setPaused(true);settleCamera(performance.now());choreography?.tick();logicView?.settle();requestShadowUpdate();}}
 rmq.addEventListener('change',e=>setMotion(e.matches));
 function layoutHud(){const top=document.querySelector('.hud.top').offsetHeight,bottom=document.querySelector('.hud.bottom').offsetHeight;if(top===layoutHud.top&&bottom===layoutHud.bottom)return;layoutHud.top=top;layoutHud.bottom=bottom;document.documentElement.style.setProperty('--hudtop',(top+8)+'px');document.documentElement.style.setProperty('--hudbottom',(bottom+8)+'px');}
 function resize(){
@@ -984,7 +1002,8 @@ function resize(){
   phoneCamera.left=-half*aspect;phoneCamera.right=half*aspect;phoneCamera.top=half;phoneCamera.bottom=-half;phoneCamera.updateProjectionMatrix();
   camera.position.copy(cameraEye);camera.lookAt(target);camera.updateMatrixWorld();labelCamera.copy(camera);
   renderPass.camera=camera;ambientSky.place(camera,w,h);
-  renderer.setSize(w,h,false);composer.setSize(w,h);labels.setSize(w,h);bloom.setSize(w,h);syncPost();
+  renderer.setSize(w,h,false);composer.setSize(w,h);labels.setSize(w,h);bloom.setSize(w,h);syncPost();logicView?.resize();
+  if(profileReady){const snap=snapshot(clock);renderPane(snap);logicView?.sync(snap);}
 }
 addEventListener('resize',resize);resize();setMotion(rmq.matches);
 
@@ -1002,7 +1021,7 @@ function setFollowing() {
   for (const o of Object.values(roomObjs)) o.chipEl.classList.toggle('on', o.r.id === following);
   const f = document.getElementById('following');
   f.innerHTML = following ? `${roomObjs[following].r.name} <span style="color:var(--dim)">· Esc back</span>` : `the whole deck <span style="color:var(--dim)">· 1–7 pick a room · Esc back</span>`;
-  renderPane();
+  if(profileReady){const snap=snapshot(clock);renderPane(snap);logicView?.sync(snap);}
 }
 
 // ---------------------------------------------------------------- crew choreography
@@ -1798,17 +1817,449 @@ function renderWords(now) {
   document.getElementById('frame').style.setProperty('--hull', hullColor);
   document.getElementById('frame').style.setProperty('--hullglow', snap.halt ? 'rgba(255,61,127,.14)' : 'rgba(57,208,255,.10)');
   choreography.mirror(snap);
-  renderPane(snap); renderWall(snap);
+  renderPane(snap); renderWall(snap); logicView?.sync(snap);
 }
-// rows are keyed by run and updated in place, so a focused row survives every refresh (AUDIT-CDH-0011 S4)
-function rowFor(x, now) {
-  const b = document.createElement('button'); b.type = 'button'; b.className = 'row'; b.dataset.run = x.run.id;
+// CDH-0033 C: the same snapshot and keyed row formatter inside the station.
+function createLogicWindows({
+  THREE, CSS3DRenderer, CSS3DObject, scene, roomObjs, getCamera, getViewState,
+  getMotionClock, MOTION, easeOut, syncRows, paneRowsView, makeHardwareMaterial,
+  hasStationSightline, getLabelCamera, getDeckSignLayout
+}) {
+  const widths = { workshop: 256, review: 256, dock: 224 };
+  const screens = new Map(), unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const world = new THREE.Scene(), mounts = new THREE.Group();
+  mounts.name = 'logic-window-mounts'; scene.add(mounts);
+  const slotsPerScreen = 7, dummy = new THREE.Object3D();
+  const white = new THREE.Color('#ffffff'), copper = new THREE.Color('#a77a56');
+  const dark = new THREE.Color('#142029'), v = new THREE.Vector3(), normal = new THREE.Vector3();
+  const viewProjection = new THREE.Matrix4(), frustum = new THREE.Frustum();
+  const sphere = new THREE.Sphere(), euler = new THREE.Euler();
+  let root = null, css = null, hardware = null, hardwareMaterial = null;
+  let sourceClock = null, poseKey = '', layoutDirty = true, settleOnLayout = false;
+  let width = innerWidth, height = innerHeight;
+  let hudTop = 0, hudBottom = 0, paneLeft = width - 434;
+
+  function measureChrome() {
+    width = innerWidth; height = innerHeight;
+    hudTop = document.querySelector('.hud.top')?.offsetHeight || 0;
+    hudBottom = document.querySelector('.hud.bottom')?.offsetHeight || 0;
+    const pane = document.getElementById('pane');
+    paneLeft = pane && !pane.hidden ? pane.getBoundingClientRect().left : width - 434;
+    for (const screen of screens.values()) {
+      screen.signWidth = roomObjs[screen.id].chipEl.offsetWidth;
+      screen.signHeight = roomObjs[screen.id].chipEl.offsetHeight;
+    }
+    css?.setSize(width, height);
+  }
+
+  function ensure() {
+    if (root || getViewState().profile === 'phone') return;
+    root = document.createElement('div'); root.id = 'logic-windows';
+    // DOM order puts screens above decoration and below existing CSS2D labels.
+    document.body.insertBefore(root, document.getElementById('labels'));
+    css = new CSS3DRenderer({ element: root }); css.setSize(width, height);
+    hardwareMaterial = makeHardwareMaterial
+      ? makeHardwareMaterial()
+      : new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .42, metalness: .65 });
+    hardware = new THREE.InstancedMesh(unitBox, hardwareMaterial, Object.keys(roomObjs).length * slotsPerScreen);
+    hardware.name = 'logic-window-hardware'; hardware.castShadow = false;
+    hardware.receiveShadow = true; hardware.frustumCulled = false;
+    hardware.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mounts.add(hardware);
+    let index = 0;
+    for (const [id, room] of Object.entries(roomObjs)) {
+      const el = document.createElement('section'); el.className = 'logic-screen'; el.dataset.room = id;
+      el.setAttribute('aria-label', `${room.r.name} live rows`);
+      const rows = document.createElement('div'); rows.className = 'console-rows';
+      rows.setAttribute('role', 'list'); rows.tabIndex = -1; el.appendChild(rows);
+      const plane = new CSS3DObject(el);
+      // The addon writes userSelect:none during construction. This is text.
+      el.style.userSelect = 'text'; world.add(plane);
+      const screen = {
+        id, index: index++, el, rows, plane, sourceWidth: widths[id] || 160,
+        sourceHeight: 48, shape: '', position: new THREE.Vector3(),
+        quaternion: new THREE.Quaternion(), scale: .024, motion: null, followed: false,
+        anchor: new THREE.Vector3(), visible: false, projectedTextScale: 0,
+        signWidth: 0, signHeight: 0, travelCount: 0, destination: null
+      };
+      el.style.width = `${screen.sourceWidth}px`; screens.set(id, screen);
+    }
+    // Mount elements once before their first untransformed size measurement.
+    css.render(world, getCamera()); layoutDirty = true; poseKey = '';
+  }
+
+  function release() {
+    if (!root) return;
+    for (const screen of screens.values()) world.remove(screen.plane);
+    screens.clear(); root.remove(); root = css = null;
+    mounts.remove(hardware); hardware.dispose(); hardwareMaterial.dispose();
+    hardware = hardwareMaterial = null; mounts.visible = false; poseKey = '';
+  }
+
+  function measureScreen(screen) {
+    const was = screen.el.style.display;
+    screen.el.style.display = '';
+    const next = Math.max(48, screen.el.offsetHeight), changed = next !== screen.sourceHeight;
+    screen.sourceHeight = next;
+    screen.el.style.display = was;
+    return changed;
+  }
+
+  function resize() {
+    measureChrome(); layoutDirty = true;
+    if (getViewState().profile === 'phone') { release(); return; }
+    ensure();
+  }
+
+  function sync(snap) {
+    sourceClock = snap.now;
+    const state = getViewState();
+    if (state.profile === 'phone') { release(); return; }
+    ensure();
+    root.hidden = state.calm; mounts.visible = !state.calm;
+    let geometryChanged = false;
+    for (const screen of screens.values()) {
+      const signWidth = roomObjs[screen.id].chipEl.offsetWidth, signHeight = roomObjs[screen.id].chipEl.offsetHeight;
+      if (!state.calm && (signWidth !== screen.signWidth || signHeight !== screen.signHeight)) {
+        screen.signWidth = signWidth; screen.signHeight = signHeight; geometryChanged = true;
+      }
+      const followed = screen.id === state.following;
+      const viewChanged = screen.followed !== followed;
+      if (viewChanged) { screen.followed = followed; screen.el.dataset.followed = String(followed); }
+      const { list, empty } = paneRowsView(snap, screen.id);
+      syncRows(screen.rows, list, snap.now, false, empty, true);
+      const shape = list.map(x => [x.run.id, x.run.mapping, x.word, x.quiet || ''].join(':')).join('|');
+      if (shape !== screen.shape || layoutDirty || viewChanged) {
+        screen.shape = shape;
+        if (!state.calm) geometryChanged = measureScreen(screen) || geometryChanged;
+      }
+    }
+    layoutDirty = layoutDirty || geometryChanged;
+    if (state.calm || state.reduced) settle();
+  }
+
+  function bounds(screen, pose, camera, rim = .07) {
+    const rect = {left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity};
+    const halfWidth = screen.sourceWidth * pose.scale / 2 + rim;
+    const halfHeight = screen.sourceHeight * pose.scale / 2 + rim;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const p = new THREE.Vector3(sx * halfWidth, sy * halfHeight, .04).applyQuaternion(pose.quaternion).add(pose.position).project(camera);
+      const x = (p.x + 1) * width / 2, y = (1 - p.y) * height / 2;
+      rect.left = Math.min(rect.left, x); rect.right = Math.max(rect.right, x);
+      rect.top = Math.min(rect.top, y); rect.bottom = Math.max(rect.bottom, y);
+    }
+    return rect;
+  }
+
+  function shiftPixels(position, camera, x, y) {
+    const p = position.clone().project(camera);
+    p.x += x / width * 2; p.y -= y / height * 2;
+    position.copy(p.unproject(camera));
+  }
+
+  function poseFor(screen, followed) {
+    const room = roomObjs[screen.id], sourceWidth = widths[screen.id] || 160;
+    const position = new THREE.Vector3(room.cx, 3.6, room.front + .36);
+    const quaternion = new THREE.Quaternion().setFromEuler(euler.set(-.025, room.cx < 0 ? .035 : -.035, 0));
+    let scale = Math.min(.024, (room.r.w - .65) / sourceWidth);
+    screen.anchor.set(room.cx, 4.61, room.front - .26);
+    let fitWidth = sourceWidth;
+    if (followed) {
+      const view = getCamera().clone();
+      view.position.copy(room.view.eye); view.lookAt(room.view.target);
+      view.zoom = 1; view.updateProjectionMatrix(); view.updateMatrixWorld();
+      const available = Math.max(160, paneLeft - 32);
+      fitWidth = Math.min(sourceWidth, Math.max(160, Math.floor(available / 1.05 / 8) * 8));
+      if (screen.sourceWidth !== fitWidth) {
+        screen.sourceWidth = fitWidth; screen.el.style.width = `${fitWidth}px`; measureScreen(screen);
+      }
+      position.set(room.cx - Math.min(2.1, room.r.w * .3), 3.6, room.front + .36);
+      const depth = -v.copy(position).applyMatrix4(view.matrixWorldInverse).z;
+      const perPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(view.fov / 2)) / height;
+      scale = perPixel * 1.05;
+      const projected = position.clone().project(view);
+      const halfWidth = fitWidth * 1.05 / 2, halfHeight = screen.sourceHeight * 1.05 / 2;
+      const left = 16 + halfWidth, right = Math.max(left, paneLeft - 16 - halfWidth);
+      const top = hudTop + 16 + halfHeight;
+      const bottom = Math.max(top, Math.min(height * .54, height - hudBottom - 16) - halfHeight);
+      const px = THREE.MathUtils.clamp((projected.x + 1) * width / 2, left, right);
+      const py = THREE.MathUtils.clamp((1 - projected.y) * height / 2, top, bottom);
+      projected.x = px / width * 2 - 1; projected.y = 1 - py / height * 2;
+      position.copy(projected.unproject(view));
+      // Fit the actual perspective corners, including their physical rim.
+      // Center-only arithmetic misses the widening at the near left edge.
+      for (let pass = 0; pass < 2; pass++) {
+        const rect = bounds(screen, {position, quaternion, scale}, view);
+        const dx = rect.left < 16 ? 16 - rect.left : rect.right > paneLeft - 16 ? paneLeft - 16 - rect.right : 0;
+        const dy = rect.top < hudTop + 16 ? hudTop + 16 - rect.top : 0;
+        shiftPixels(position, view, dx, dy);
+      }
+    } else if (screen.sourceWidth !== fitWidth) {
+      screen.sourceWidth = fitWidth; screen.el.style.width = `${fitWidth}px`; measureScreen(screen);
+    }
+    const pose = { position, quaternion, scale };
+    if (!followed && ['engine', 'dock'].includes(screen.id)) {
+      const {camera: view, signs} = getDeckSignLayout();
+      const rect = bounds(screen, pose, view), sign = signs.get(screen.id);
+      if (rect.top < sign.bottom + 8) shiftPixels(position, view, 0, sign.bottom + 8 - rect.top);
+    }
+    if (!followed && getViewState().profile === 'compact' && ['workshop', 'review'].includes(screen.id)) {
+      const {camera: view, signs} = getDeckSignLayout(), sign = signs.get(screen.id);
+      // The compact crew keeps its accepted SVG size. Place these two displays
+      // in the clear outer pockets beside their own signs, not behind the heads.
+      for (let pass = 0; pass < 2; pass++) {
+        const rect = bounds(screen, pose, view);
+        const dx = screen.id === 'workshop' ? sign.left - 8 - rect.right : sign.right + 8 - rect.left;
+        shiftPixels(position, view, dx, sign.top - rect.top);
+      }
+    }
+    return pose;
+  }
+
+  function setDestination(screen, pose, immediate) {
+    const same = value => value && value.position.distanceToSquared(pose.position) < 1e-10
+      && value.quaternion.angleTo(pose.quaternion) < 1e-7 && Math.abs(value.scale - pose.scale) < 1e-10;
+    if (!immediate && same(screen.destination)) return;
+    screen.destination = {position: pose.position.clone(), quaternion: pose.quaternion.clone(), scale: pose.scale};
+    if (same(screen)) { screen.motion = null; return; }
+    if (immediate) {
+      screen.position.copy(pose.position); screen.quaternion.copy(pose.quaternion);
+      screen.scale = pose.scale; screen.motion = null; return;
+    }
+    screen.motion = {
+      start: getMotionClock(), from: screen.position.clone(), to: pose.position,
+      rotationFrom: screen.quaternion.clone(), rotationTo: pose.quaternion,
+      scaleFrom: screen.scale, scaleTo: pose.scale
+    };
+    screen.travelCount++;
+  }
+
+  function settle() {
+    settleOnLayout = getViewState().calm;
+    let changed = false;
+    for (const screen of screens.values()) {
+      const motion = screen.motion;
+      if (!motion) continue;
+      screen.position.copy(motion.to); screen.quaternion.copy(motion.rotationTo);
+      screen.scale = motion.scaleTo; screen.motion = null;
+      changed = true;
+    }
+    if (changed) layoutDirty = true;
+  }
+
+  function placeFollowedSign(state, camera) {
+    if (state.profile !== 'compact' || !state.following) return;
+    const screen = screens.get(state.following), room = roomObjs[state.following];
+    if (!screen) return;
+    const rect = bounds(screen, screen, camera);
+    const x = THREE.MathUtils.clamp((rect.left + rect.right) / 2, 16 + screen.signWidth / 2, paneLeft - 16 - screen.signWidth / 2);
+    const top = Math.max(hudTop + 8, rect.bottom + 8);
+    const p = room.chip.position.clone().project(getLabelCamera());
+    p.x = x / width * 2 - 1; p.y = 1 - (top + screen.signHeight) / height * 2;
+    room.chip.position.copy(p.unproject(getLabelCamera())); room.signMount.copy(room.chip.position);
+  }
+
+  function instance(screen, slot, offset, size, color, rotation = screen.quaternion) {
+    dummy.position.copy(offset).applyQuaternion(screen.quaternion).add(screen.position);
+    dummy.quaternion.copy(rotation); dummy.scale.copy(size); dummy.updateMatrix();
+    const index = screen.index * slotsPerScreen + slot;
+    hardware.setMatrixAt(index, dummy.matrix); hardware.setColorAt(index, color);
+  }
+
+  function placeHardware(screen) {
+    const w = screen.sourceWidth * screen.scale, h = screen.sourceHeight * screen.scale;
+    instance(screen, 0, new THREE.Vector3(0, 0, -.055), new THREE.Vector3(w + .14, h + .14, .10), dark);
+    instance(screen, 1, new THREE.Vector3(-w / 2 - .035, 0, -.005), new THREE.Vector3(.06, h + .14, .08), copper);
+    instance(screen, 2, new THREE.Vector3(w / 2 + .035, 0, -.005), new THREE.Vector3(.06, h + .14, .08), copper);
+    instance(screen, 3, new THREE.Vector3(0, -h / 2 - .035, -.005), new THREE.Vector3(w + .14, .06, .08), copper);
+    instance(screen, 4, new THREE.Vector3(0, h / 2 + .035, -.005), new THREE.Vector3(w + .14, .06, .08), copper);
+    // A narrow cantilever joins the moving display to its actual pressure lintel.
+    const back = new THREE.Vector3(0, 0, -.16).applyQuaternion(screen.quaternion).add(screen.position);
+    dummy.position.copy(screen.anchor).add(back).multiplyScalar(.5);
+    dummy.lookAt(back); dummy.scale.set(.08, .08, screen.anchor.distanceTo(back)); dummy.updateMatrix();
+    hardware.setMatrixAt(screen.index * slotsPerScreen + 5, dummy.matrix);
+    hardware.setColorAt(screen.index * slotsPerScreen + 5, copper);
+    dummy.position.copy(screen.anchor); dummy.quaternion.identity(); dummy.scale.set(.28, .12, .18); dummy.updateMatrix();
+    hardware.setMatrixAt(screen.index * slotsPerScreen + 6, dummy.matrix);
+    hardware.setColorAt(screen.index * slotsPerScreen + 6, white);
+  }
+
+  function hasSightline(screen, camera) {
+    normal.set(0, 0, 1).applyQuaternion(screen.quaternion);
+    if (normal.dot(v.copy(camera.position).sub(screen.position)) <= 0) return false;
+    sphere.center.copy(screen.position);
+    sphere.radius = Math.hypot(screen.sourceWidth, screen.sourceHeight) * screen.scale / 2;
+    if (!frustum.intersectsSphere(sphere)) return false;
+    if (hasStationSightline) {
+      // The shared CPU solids also catch another bay's wall crossing the view.
+      // Require a visible center and all four inset corners, rather than draw
+      // CSS words through an opaque WebGL edge that cannot clip their pixels.
+      if (!hasStationSightline(screen.position, camera)) return false;
+      const halfWidth = screen.sourceWidth * screen.scale / 2;
+      const halfHeight = screen.sourceHeight * screen.scale / 2;
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        v.set(sx * halfWidth * .94, sy * halfHeight * .94, .02).applyQuaternion(screen.quaternion).add(screen.position);
+        if (!hasStationSightline(v, camera)) return false;
+      }
+    }
+    const room = roomObjs[screen.id], dz = screen.position.z - camera.position.z;
+    // The bay's side walls block a panel seen around its doorway. CSS3D cannot
+    // read WebGL depth, so this authored rectangular portal is explicit.
+    if (camera.position.z > room.front && screen.position.z < room.front && dz !== 0) {
+      const t = (room.front - camera.position.z) / dz;
+      const x = camera.position.x + (screen.position.x - camera.position.x) * t;
+      const y = camera.position.y + (screen.position.y - camera.position.y) * t;
+      if (x < room.r.x + .16 || x > room.r.x + room.r.w - .16 || y > 4.58 || y < .12) return false;
+    }
+    return true;
+  }
+
+  function tick() {
+    const state = getViewState();
+    if (state.profile === 'phone') { release(); return; }
+    ensure(); root.hidden = state.calm; mounts.visible = !state.calm;
+    if (state.calm) return;
+    const key = `${state.profile}:${state.following || ''}:${width}:${height}`;
+    let changed = false;
+    if (layoutDirty || key !== poseKey) {
+      measureChrome();
+      const immediate = !poseKey || state.reduced || settleOnLayout;
+      for (const screen of screens.values()) setDestination(screen, poseFor(screen, screen.id === state.following), immediate);
+      poseKey = key; layoutDirty = false; changed = true;
+    }
+    settleOnLayout = false;
+    const camera = getCamera();
+    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(viewProjection);
+    for (const screen of screens.values()) {
+      const motion = screen.motion;
+      if (motion) {
+        const p = state.reduced ? 1 : Math.min(1, Math.max(0, (getMotionClock() - motion.start) / MOTION.travel));
+        const t = easeOut(p);
+        screen.position.lerpVectors(motion.from, motion.to, t);
+        screen.quaternion.slerpQuaternions(motion.rotationFrom, motion.rotationTo, t);
+        screen.scale = motion.scaleFrom + (motion.scaleTo - motion.scaleFrom) * t;
+        if (p === 1) screen.motion = null; changed = true;
+      }
+      screen.plane.position.copy(screen.position); screen.plane.quaternion.copy(screen.quaternion);
+      screen.plane.scale.setScalar(screen.scale);
+      screen.visible = hasSightline(screen, camera); screen.plane.visible = screen.visible;
+      const depth = -v.copy(screen.position).applyMatrix4(camera.matrixWorldInverse).z;
+      screen.projectedTextScale = depth > 0 ? screen.scale * height * camera.zoom / (2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) : 0;
+      if (changed) placeHardware(screen);
+    }
+    if (changed) {
+      hardware.instanceMatrix.needsUpdate = true;
+      if (hardware.instanceColor) hardware.instanceColor.needsUpdate = true;
+    }
+    placeFollowedSign(state, camera);
+  }
+
+  function render() {
+    if (root && !root.hidden && getViewState().profile !== 'phone') css.render(world, getCamera());
+  }
+
+  function diagnostics() {
+    return Object.freeze({
+      count: screens.size,
+      sourceClock,
+      visible: [...screens.values()].filter(screen => screen.visible).length,
+      hardwareDraws: hardware && mounts.visible ? 1 : 0,
+      screens: Object.freeze([...screens.values()].map(screen => Object.freeze({
+        id: screen.id, visible: screen.visible, width: screen.sourceWidth,
+        height: screen.sourceHeight, projectedTextScale: screen.projectedTextScale,
+        position: screen.position.toArray(), targetPosition: (screen.destination?.position || screen.position).toArray(),
+        scale: screen.scale, targetScale: screen.destination?.scale ?? screen.scale,
+        moving: Boolean(screen.motion), startClock: screen.motion?.start ?? null, travelCount: screen.travelCount,
+        rows: [...screen.rows.children].filter(el => el.dataset.run).map(el => el.dataset.run)
+      })))
+    });
+  }
+
+  return Object.freeze({ sync, resize, tick, render, settle, diagnostics, dispose() { release(); scene.remove(mounts); unitBox.dispose(); } });
+}
+
+// The pane and every screen receive this same snapshot slice and empty text.
+function paneRowsView(snap, roomId) {
+  const room = roomId ? snap.rooms.find(value => value.r.id === roomId) : null;
+  return {
+    room,
+    list: roomId ? (room?.here || []) : snap.live,
+    empty: roomId ? 'No open run in this room.' : 'No open run. The ledger is live.'
+  };
+}
+
+// Passive screen rows share the pane formatter and keep its button default.
+function rowFor(x, now, passive = false) {
+  const b = document.createElement(passive ? 'div' : 'button');
+  if (passive) b.setAttribute('role', 'listitem'); else b.type = 'button';
+  b.className = 'row'; b.dataset.run = x.run.id;
   b.appendChild(chibi(x.run.actor, x.quiet ? 'waiting' : x.word, true));
   b.insertAdjacentHTML('beforeend', `<span class="l1"><span class="map"></span><span class="run"></span></span><span class="life"></span><span class="l2"><span class="el"></span><span class="ev"></span></span><span><span class="chip"></span></span>`);
-  b.querySelector('.map').textContent = x.run.mapping; b.querySelector('.run').textContent = shortRun(x.run.id);
+  b.querySelector('.map').textContent = x.run.mapping;
+  b.querySelector('.run').textContent = shortRun(x.run.id);
   updateRow(b, x, now);
   return b;
 }
+
+// Correct DOM ordering without detaching the focused pane button. A screen can
+// live longer than a pane; ordering by the shared list prevents reopening drift.
+function orderRows(container, ordered) {
+  const active = ordered.find(el => el.contains(document.activeElement));
+  if (!active) {
+    let cursor = container.firstElementChild;
+    for (const el of ordered) {
+      if (el !== cursor) container.insertBefore(el, cursor);
+      cursor = el.nextElementSibling;
+    }
+    return;
+  }
+  const pivot = ordered.indexOf(active);
+  // Move siblings around the live focused node, never move the node itself.
+  let cursor = container.firstElementChild;
+  for (const el of ordered.slice(0, pivot)) {
+    if (el !== cursor) container.insertBefore(el, cursor);
+    cursor = el.nextElementSibling;
+  }
+  cursor = active.nextElementSibling;
+  for (const el of ordered.slice(pivot + 1)) {
+    if (el !== cursor) container.insertBefore(el, cursor);
+    cursor = el.nextElementSibling;
+  }
+}
+
+function syncRows(container, list, now, paint, emptyText, passive = false) {
+  const want = new Set(list.map(x => x.run.id)), have = new Map();
+  let empty = null;
+  for (const el of [...container.children]) {
+    if (!el.dataset.run) {
+      if (!list.length && emptyText && el.classList.contains('empty') && !empty) empty = el;
+      else el.remove();
+      continue;
+    }
+    if (!want.has(el.dataset.run)) {
+      if (!passive && el.contains(document.activeElement)) (el.nextElementSibling || el.previousElementSibling || container).focus?.();
+      el.remove();
+    } else have.set(el.dataset.run, el);
+  }
+  const ordered = [];
+  for (const x of list) {
+    let el = have.get(x.run.id);
+    if (el) updateRow(el, x, now);
+    else { el = rowFor(x, now, passive); container.appendChild(el); }
+    ordered.push(el);
+  }
+  // The wall keeps its accepted historical insertion order under calm.
+  if (passive || container.id === 'panerows') orderRows(container, ordered);
+  if (!list.length && emptyText) {
+    if (!empty) { empty = document.createElement('div'); empty.className = 'empty'; container.appendChild(empty); }
+    if (empty.textContent !== emptyText) empty.textContent = emptyText;
+  }
+  const real = container.contains(document.activeElement) && document.activeElement.classList.contains('row');
+  let i = 0;
+  for (const el of container.children) if (el.dataset.run) {
+    el.classList.toggle('focus', !passive && paint && i === 0 && !real); i++;
+  }
+}
+
 function updateRow(b, x, now) {
   const e = x.run.events[x.run.events.length - 1], [chip, cls] = chipFor(e), mode = x.quiet ? 'waiting' : x.word;
   const svg = b.querySelector('.chibi'); if (b.dataset.mode !== mode) { setMode(svg, mode); b.dataset.mode = mode; }
@@ -1820,19 +2271,6 @@ function updateRow(b, x, now) {
   // AUDIT-CDH-0013 F6: the name carries every visible fact, with separators the inline spans would not give it
   const label = `${x.run.mapping} ${shortRun(x.run.id)}, ${x.word}${x.quiet ? ', ' + x.quiet : ''}, ${elText}, ${e.summary}, ${chip}`;
   if (b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
-}
-function syncRows(container, list, now, paint, emptyText) {
-  const want = new Set(list.map(x => x.run.id)), have = new Map();
-  for (const el of [...container.children]) {
-    if (!el.dataset.run) { el.remove(); continue; }
-    if (!want.has(el.dataset.run)) { if (el.contains(document.activeElement)) (el.nextElementSibling || el.previousElementSibling || container).focus?.(); el.remove(); }
-    else have.set(el.dataset.run, el);
-  }
-  for (const x of list) { const el = have.get(x.run.id); if (el) updateRow(el, x, now); else container.appendChild(rowFor(x, now)); }
-  if (!list.length && emptyText) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = emptyText; container.appendChild(d); }
-  // the painted focus is the drawing's default (board 3's first row) only while no row really has focus
-  const real = container.contains(document.activeElement) && document.activeElement.classList.contains('row');
-  let i = 0; for (const el of container.children) if (el.dataset.run) { el.classList.toggle('focus', paint && i === 0 && !real); i++; }
 }
 let paneOpen = false, paneShown = false, paneMotion = null;
 function showPane(show) {
@@ -1855,16 +2293,17 @@ function settlePane() {
   if (reduced && paneMotion) { paneMotion.cancel(); paneMotion = null; document.getElementById('pane').hidden = !paneShown; }
 }
 function renderPane(snap) {
+  if(!snap&&profileReady){snap=snapshot(clock);logicView?.sync(snap);}
   if ((!paneOpen && !following) || (document.body.classList.contains('calm') && !paneOpen)) { showPane(false); return; }
   showPane(true);
   if (!snap) snap = snapshot(clock);
-  const dispatch = document.getElementById('dispatch'), room = snap.rooms.find(room => room.r.id === following), voice = room?.dispatch;
+  const {room,list,empty}=paneRowsView(snap,following);
+  const dispatch = document.getElementById('dispatch'), voice = room?.dispatch;
   dispatch.hidden = !following;
   dispatch.textContent = following ? (voice ? `${voice.speaker} · ${fmtClock(Date.parse(voice.ts))} ${voice.kind} → ${room.r.name}: ${voice.text}` : `${room.r.name}: no event yet`) : '';
-  const list = following ? snap.live.filter(x => x.run.room === following) : snap.live;
   const title = following ? `${roomObjs[following].r.name} · ${list.length} open` : `active runs · <span class="kbd">a</span> · ${list.length} open`;
   const t = document.getElementById('panetitle'); if (t.dataset.v !== title) { t.innerHTML = title; t.dataset.v = title; }
-  syncRows(document.getElementById('panerows'), list, snap.now, true, following ? 'No open run in this room.' : 'No open run. The ledger is live.');
+  syncRows(document.getElementById('panerows'), list, snap.now, true, empty);
 }
 const wallRooms = {};
 function renderWall(snap) {
@@ -1924,35 +2363,60 @@ function keepRoomFocusVisible() {
 
 // One original button per doorway. Camera-stable signs keep their font, padding,
 // gap and width budget; only their physical anchor changes for the viewport.
-function placeDoorSigns(){
-  const w=stage.clientWidth,h=stage.clientHeight,top=(layoutHud.top||0)+8,bottom=h-(layoutHud.bottom||0)-8;
-  const pairedWidth=renderProfile==='phone'&&!following?Math.min(205,(w-40)/2-10):205;
-  const items=ROOMS.map(r=>{const o=roomObjs[r.id],cap=(['bridge','workshop','review','engine'].includes(r.id)?pairedWidth:205)+'px';if(o.chipEl.style.getPropertyValue('--sign-content-width')!==cap)o.chipEl.style.setProperty('--sign-content-width',cap);o.chip.position.copy(o.signHome);if(r.id===following&&renderProfile!=='phone')o.chip.position.set(o.cx+1.45,3.4,o.front+.1);return {o,width:o.chipEl.offsetWidth,height:o.chipEl.offsetHeight};});
-  const put=(item,x,y)=>{const p=item.o.chip.position.clone().project(labelCamera);p.x=x/w*2-1;p.y=1-y/h*2;item.o.chip.position.copy(p.unproject(labelCamera));item.o.signMount.copy(item.o.chip.position);};
-  if(renderProfile==='phone'&&!following){
-    const rows=[['bridge','workshop'],['review','engine'],['airlock'],['archive'],['dock']],lookup=new Map(items.map(x=>[x.o.r.id,x]));
+// Pure rectangle placement shared by the actual controls and settled deck mounts.
+function layoutDoorSigns(items,view,{w,h,top,bottom,profile,followed}){
+  const output=new Map();
+  const put=(item,x,y)=>{
+    const p=item.position.clone().project(view);p.x=x/w*2-1;p.y=1-y/h*2;
+    output.set(item.id,{left:x-item.width/2,right:x+item.width/2,top:y-item.height,bottom:y,position:p.unproject(view)});
+  };
+  if(profile==='phone'&&!followed){
+    const rows=[['bridge','workshop'],['review','engine'],['airlock'],['archive'],['dock']],lookup=new Map(items.map(x=>[x.id,x]));
     const heights=rows.map(row=>Math.max(...row.map(id=>lookup.get(id).height))),total=heights.reduce((a,b)=>a+b,0)+8*(rows.length-1);
     let y=top+Math.max(0,(bottom-top-total)/2);
     for(let i=0;i<rows.length;i++){const row=rows[i],width=row.reduce((n,id)=>n+lookup.get(id).width,0)+8*(row.length-1);let x=(w-width)/2;for(const id of row){const item=lookup.get(id);put(item,x+item.width/2,y+item.height);x+=item.width+8;}y+=heights[i]+8;}
-    return;
+    return output;
   }
-  // Preserve the door order and move only as far as a full label rectangle needs.
-  // The separation uses the actual painted box, not an assumed room-name width.
   const placed=[],gap=8,step=Math.max(64,...items.map(x=>x.height+gap));
-  for(const item of items.sort((a,b)=>a.o.cx-b.o.cx)){
-    const p=item.o.chip.position.clone().project(labelCamera);if(p.z<-1||p.z>1)continue;
+  for(const item of [...items].sort((a,b)=>a.cx-b.cx)){
+    const p=item.position.clone().project(view);if(p.z<-1||p.z>1)continue;
     let x=(p.x+1)*w/2,y=(1-p.y)*h/2;
-    if(!following){x=Math.max(16+item.width/2,Math.min(w-16-item.width/2,x));y=Math.max(top+item.height,Math.min(bottom,y));}
+    if(!followed){x=Math.max(16+item.width/2,Math.min(w-16-item.width/2,x));y=Math.max(top+item.height,Math.min(bottom,y));}
     const left=x-item.width/2;
     const candidates=[0,-1,1,-2,2,-3,3,-4,4,-5,5,-6,6].map(n=>y+n*step);
     let chosen=y;
-    for(const candidate of candidates){const rect={left,right:left+item.width,top:candidate-item.height,bottom:candidate};if(!following&&(rect.top<top||rect.bottom>bottom))continue;if(!placed.some(b=>rect.left<b.right+gap&&rect.right>b.left-gap&&rect.top<b.bottom+gap&&rect.bottom>b.top-gap)){chosen=candidate;break;}}
+    for(const candidate of candidates){const rect={left,right:left+item.width,top:candidate-item.height,bottom:candidate};if(!followed&&(rect.top<top||rect.bottom>bottom))continue;if(!placed.some(b=>rect.left<b.right+gap&&rect.right>b.left-gap&&rect.top<b.bottom+gap&&rect.bottom>b.top-gap)){chosen=candidate;break;}}
     placed.push({left,right:left+item.width,top:chosen-item.height,bottom:chosen});put(item,x,chosen);
   }
+  return output;
+}
+
+function placeDoorSigns(){
+  const w=stage.clientWidth,h=stage.clientHeight,top=(layoutHud.top||0)+8,bottom=h-(layoutHud.bottom||0)-8;
+  const pairedWidth=renderProfile==='phone'&&!following?Math.min(205,(w-40)/2-10):205;
+  const items=ROOMS.map(r=>{
+    const o=roomObjs[r.id],cap=(['bridge','workshop','review','engine'].includes(r.id)?pairedWidth:205)+'px';
+    if(o.chipEl.style.getPropertyValue('--sign-content-width')!==cap)o.chipEl.style.setProperty('--sign-content-width',cap);
+    o.chip.position.copy(o.signHome);if(r.id===following&&renderProfile!=='phone')o.chip.position.set(o.cx+1.45,3.4,o.front+.1);
+    return {id:r.id,cx:o.cx,width:o.chipEl.offsetWidth,height:o.chipEl.offsetHeight,position:o.chip.position.clone()};
+  });
+  const placed=layoutDoorSigns(items,labelCamera,{w,h,top,bottom,profile:renderProfile,followed:following});
+  for(const[id,rect]of placed){roomObjs[id].chip.position.copy(rect.position);roomObjs[id].signMount.copy(rect.position);}
+}
+
+let deckSignLayoutCache=null;
+function settledDeckSignLayout(){
+  const w=stage.clientWidth,h=stage.clientHeight,top=(layoutHud.top||0)+8,bottom=h-(layoutHud.bottom||0)-8;
+  const items=ROOMS.map(r=>{const o=roomObjs[r.id];return{id:r.id,cx:o.cx,width:o.chipEl.offsetWidth,height:o.chipEl.offsetHeight,position:o.signHome.clone()};});
+  const key=[renderProfile,w,h,top,bottom,perspectiveCamera.fov,...items.flatMap(item=>[item.id,item.width,item.height])].join(':');
+  if(deckSignLayoutCache?.key===key)return deckSignLayoutCache;
+  const view=perspectiveCamera.clone();view.position.copy(HOME_EYE);view.lookAt(HOME);view.zoom=1;view.updateProjectionMatrix();view.updateMatrixWorld();
+  const signs=layoutDoorSigns(items,view,{w,h,top,bottom,profile:renderProfile,followed:null});
+  return deckSignLayoutCache={key,camera:view,signs};
 }
 Object.defineProperty(window,'stationDiagnostics',{value:Object.freeze({snapshot(){
   let visibleMeshes=0;scene.traverseVisible(o=>{if(o.isMesh)visibleMeshes++;});
-  return Object.freeze({profile:renderProfile,ready:profileReady,hydrated:!replayHydrating,choreography:choreography.diagnostics(),rooms:ROOMS.length,screens:document.querySelectorAll('.logic-screen').length,calm:document.body.classList.contains('calm'),reduced,motionClock,requested:Object.freeze({...requestedEffects,dof:Q.get('dof')==='1'}),effects:Object.freeze({...effects,shadows:renderer.shadowMap.enabled,bloom:bloom.enabled,dof:Boolean(dof?.enabled),environment:Boolean(scene.environment)}),camera:Object.freeze({type:camera.type,eye:cameraEye.toArray(),target:target.toArray(),zoom,following:profileReady?following:null}),shadow:Object.freeze({size:renderer.shadowMap.enabled?key.shadow.mapSize.x:0,autoUpdate:renderer.shadowMap.autoUpdate,crew:'exact SVG with CSS drop shadow'}),scene:Object.freeze({visibleMeshes,roofGlassPanels:renderProfile==='phone'?0:5,openEnd:renderProfile!=='phone'})});
+  return Object.freeze({profile:renderProfile,ready:profileReady,hydrated:!replayHydrating,choreography:choreography.diagnostics(),logic:logicView?.diagnostics(),rooms:ROOMS.length,screens:document.querySelectorAll('.logic-screen').length,calm:document.body.classList.contains('calm'),reduced,motionClock,requested:Object.freeze({...requestedEffects,dof:Q.get('dof')==='1'}),effects:Object.freeze({...effects,shadows:renderer.shadowMap.enabled,bloom:bloom.enabled,dof:Boolean(dof?.enabled),environment:Boolean(scene.environment)}),camera:Object.freeze({type:camera.type,eye:cameraEye.toArray(),target:target.toArray(),zoom,following:profileReady?following:null}),shadow:Object.freeze({size:renderer.shadowMap.enabled?key.shadow.mapSize.x:0,autoUpdate:renderer.shadowMap.autoUpdate,crew:'exact SVG with CSS drop shadow'}),scene:Object.freeze({visibleMeshes,roofGlassPanels:renderProfile==='phone'?0:5,openEnd:renderProfile!=='phone'})});
 }}),writable:false,configurable:false});
 
 
@@ -1995,8 +2459,24 @@ function frame(t) {
   choreography.tick();
   stationShell.tick(t,reduced || calm);
   ambientSky.tick(t,reduced || calm,camera);
-  if (!calm) { placeDoorSigns();composer.render(); labels.render(scene,labelCamera); keepRoomFocusVisible(); layoutBubbles(motionClock); }
+  if (!calm) { placeDoorSigns();logicView?.tick();composer.render();logicView?.render();labels.render(scene,labelCamera);keepRoomFocusVisible();layoutBubbles(motionClock); }
 }
+
+logicView=createLogicWindows({
+  THREE,CSS3DRenderer,CSS3DObject,scene,roomObjs,
+  getCamera:()=>camera,
+  getLabelCamera:()=>labelCamera,
+  getDeckSignLayout:settledDeckSignLayout,
+  getViewState:()=>({profile:renderProfile,reduced,calm:document.body.classList.contains('calm'),following}),
+  getMotionClock:()=>motionClock,
+  MOTION,easeOut,syncRows,paneRowsView,
+  hasStationSightline:(point,viewCamera)=>choreography.hasSightline(point,viewCamera),
+  makeHardwareMaterial:()=>stationSurface(
+    {color:'#ffffff',roughness:.42,metalness:.65},
+    {color:'#ffffff',roughness:.42,metalness:.65}
+  )
+});
+logicView.resize();
 
 (async () => {
   await loadCast();

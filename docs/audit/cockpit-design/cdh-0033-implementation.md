@@ -40,14 +40,25 @@ One written snapshot drives both the original views and the room props: working 
 
 The full B acceptance pass observes 6 late-replay viewport cases, immediate hydration, a 14-step Workshop arrival, an 8-step departure and a sync run's mid-arrival reversal. Its 526 prop observations include 112 refusal frames and an actual Archive hinge movement of 1.05 radians. In the Review-follow case, 5 other-bay characters are correctly hidden behind solid bounds and the followed reviewer remains visible. All 7 original chip facts survive follow and Escape. Sightline and step-length choices each score 2 × 0.2 = 0.4; paired phone clipping is a measured budget repair, preserving the complete text in the accessible name, pane and wall.
 
+## C. Logic windows
+
+Seven CSS3D panels display the same snapshot and row formatter as the pane, without a second room-name heading. Their text remains selectable DOM text. The passive row containers add 0 Tab stops; the original pane retains keyboard interaction. The panels have an opaque ground, a faint scanline below the text, copper framing and an external glow. The 49 framing pieces share 1 instanced draw. The phone releases both the screen DOM and its hardware; calm removes the complete screen layer.
+
+Following brings the selected panel beside the pane in the existing 480 ms travel. The overview shows a 48 px scroll viewport; follow allows 176 px. The quiet qualifier wraps within a followed row so it cannot squeeze out the event text. Room controls keep their original words and budgets. Both panel visibility and crew visibility use the architecture's shared sightline test. Engine and Dock resting mounts are calculated from the settled deck camera and original sign layout, so returning from a room restores the same positions.
+
+At the compact width, Workshop and Review overview screens sit immediately outside their own signs with an 8 px horizontal gap. The original placements put 3 partially painted and 2 fully covered text nodes behind crew artwork. The moved mounts preserve the screen size, type and follow pose while restoring measurable text. This local placement choice scores 2 × 0.2 = 0.4.
+
+Interaction checks cover 5 paths: calm interrupting travel and returning to a different room; a new run arriving between word updates followed by phone/desktop resize and Escape; changing lifecycle words without restarting unchanged panel travel; reduced motion turning off before a new follow; and Workshop followed by Escape restoring all 7 screens and their original sign gaps. The pane and screens use a fresh shared snapshot on direct refresh and resize. Text changes invalidate screen geometry only when its measured bounds change.
+
 ## Measurements and remaining increments
 
-Parts A and B pass their served acceptance; A is committed as `7274997`. C will add rows-only CSS3D wall screens; D will commit the standing station tests. The row remains open. Safari runs after D.
+Parts A, B and C pass their served acceptance; A and B are committed as `7274997` and `f5e514e`. D will commit the standing station tests. The row remains open. Safari runs after D.
 
 | Increment | 1440 GPU mean / P95, ms | 400 GPU mean / P95, ms | Paired 9c360af at 400, ms | Evidence |
 | --- | ---: | ---: | ---: | --- |
 | A render | 6.7629 / 10.4348 | 1.6999 / 1.9636 | 2.1138 / 2.4239 | [57 checks](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/A-final-1/manifest.json) |
 | B inhabit | 6.4516 / 9.9430 | 1.7465 / 2.0116 | 2.1063 / 2.4283 | [B observations](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-full-1/manifest.json) |
+| C logic windows | 7.5117 / 10.1363 | 1.5516 / 1.9138 | 1.9970 / 2.3753 | [C observations](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/manifest.json) |
 
 A has 1,801 GPU samples per case. RAF mean is 16.6660 ms at both sizes; P95 is 16.7000 ms at 1440 and 16.8000 ms at 400. All 16 contrast cases pass across 1,314 measured text nodes, minimum 4.59258:1, with 0 unmeasured painted nodes. Chip overlaps are 0 / 0 / 0 at 400 / 800 / 1440 in both motion preferences, and all boxes fit 215 × 57 px. All 54 focus stops and Enter, Esc, a, c, p, r and 1–7 pass. All 6 calm comparisons differ by 0 pixels and make 0 stage render calls; the 6 reduced-motion deck/follow pairs differ by 0 pixels over 4 seconds. Page errors and external requests are 0; no new request occurs during the 30-second replay samples. Screens are absent in A and become required in C.
 
@@ -57,7 +68,13 @@ B repeats the 3 × 30-second GPU runs with 1,801 samples each. All 16 contrast c
 
 B's repository gate passes: 489 tests, 10 deselected, Ruff and formatting clean, 0 blocking lint findings, 147 advisory and 6 cosmetic. [Gate log](../../../logs/scratch/design-review/cdh-0033/part-b-gate.log).
 
+C's repository gate passes: 489 tests, 10 deselected, Ruff and formatting clean, 0 blocking lint findings, 147 advisory and 6 cosmetic. [Gate log](../../../logs/scratch/design-review/cdh-0033/part-c-gate.log). Its unchanged source also passes 54 focus observations, all 12 chip cases, all 6 exact calm comparisons, all 6 four-second reduced-motion comparisons, the crew/prop observations and all 5 screen-interaction paths. Both frozen choreography and frozen screen diagnostics match exactly. Page errors and external requests are 0.
+
+C's final contrast sweep passes all 34 cases: 16 base, 14 followed screens and 4 compact screen views. It measures 2,901 text nodes, including 190 screen observations, at a minimum 4.59258:1, with 0 failed or unmeasured painted nodes. All 14 followed-room coverage records pass. [Final contrast evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-contrast-final-1/manifest.json). This sweep replaces the contrast portion of C-full-1, whose only failures were the 2 phone-pane whitespace slivers described below; the source SHA-256 is identical across both runs. The full run supplies the GPU and behavioural evidence, and the final sweep supplies the corrected contrast evidence.
+
 GPU timings use Chromium on Metal, DPR 1, 30 seconds at replay ×2, with disjoint timer queries around the complete WebGL composer. They exclude CSS composition; RAF timing is recorded separately. Each phone comparison measures `9c360af` immediately before the candidate in the same isolated browser. There is no tolerance added to the phone comparison. Contrast uses the established composited glyph measurement, at DPR 2, with every unmeasured painted element treated as a failure.
+
+C extends the dense-text fallback with paired white and coloured swatches, the same 3 × 3 opaque-core rule as the glyph path, original-node ownership and unchanged text ranges. The previous fallback counted antialiased rectangle edges: one recorded edge measured 1.27004:1 while 112 solid pixels in the same swatch measured 11.04803:1. The 4.5:1 threshold is unchanged. A failed core may be excluded only if an isolated, unstroked original white glyph produces exactly 0 changed pixels across all original ranges, with every range unchanged; the captures and explicit exclusion remain in the evidence. This distinguishes the phone pane's exposed whitespace from actual unmeasured ink. Followed-screen coverage requires every original text node, including hidden descendants, to be measured over real scroll positions, which caught the squeezed Workshop event and prevents hiding text to pass.
 
 Implementation decisions: batching static geometry and caching its shadow map scores 2 × 0.2 = 0.4; analytic reflected light pools score 2 × 0.2 = 0.4; retaining the smaller phone set to meet its unchanged budget scores 3 × 0.2 = 0.6 and belongs on the approval screen. Depth of field's default is determined by the measured budget, not a taste decision.
 
@@ -84,3 +101,12 @@ These A captures use the final measured source. Calm pairs have identical file h
 | 400 calm, both | 4766571b0fe74e2a9bc15f16d5b186629621df06cdd70124e6ff711ad0eeaa19 |
 
 B source SHA-256 is 1cafd3a4e278a53f87ae262239a99babd72572599a80bbe37df5b4b13a2aef97. Its [1440 deck](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-full-1/candidate/1440-deck.png) hashes to c0e1085c2eca6dad4affbcad0763defeb7a6b4e7cb63d27832acbb7367987afc; its [400 deck](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-full-1/candidate/400-deck.png) hashes to 7a1ca291e7fd9a488fa7a8f92222b825e61d41f2efe1462c30f29b558b074c0a. The [27 room captures](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-visual-2/manifest.json) retain all followed views and their hashes.
+
+C source SHA-256 is 41ec37acba5fafcc38aa5e65908b8d0b85485fe23406cc5f065c574620c05ce8. Its 1440 deck capture hashes to d6a2dd4f45034474dc89d12bfec4244c5c4f40ee7dc3af1048717214c12aec63; its 400 deck capture hashes to 4a70432b9b4277879a08c740c0409118170c357a274daa7f13e9707f573af062. Calm retains the identical 1440 and 400 hashes listed for A.
+
+| Current capture | Before, 9c360af | After C |
+| --- | --- | --- |
+| 1440 × 900 deck | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/baseline/1440-deck.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/candidate/1440-deck.png) |
+| 400 × 700 deck | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/baseline/400-deck.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/candidate/400-deck.png) |
+| 1440 × 900 calm | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/baseline/1440-calm.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/candidate/1440-calm.png) |
+| 400 × 700 calm | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/baseline/400-calm.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/candidate/400-calm.png) |
