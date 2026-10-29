@@ -56,7 +56,7 @@ button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline-color:var(
 .chip-room:hover,.chip-room.on{border-color:var(--cyan)}
 .chip-room .name{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--text)}
 .chip-room .name b{color:var(--cyan);font-weight:500;margin-right:8px}
-.chip-room .state{font-size:11px;color:var(--dim);max-width:205px;overflow:hidden;text-overflow:ellipsis}
+.chip-room .state{font-size:11px;color:var(--dim);max-width:var(--sign-content-width,205px);overflow:hidden;text-overflow:ellipsis}
 .chip-room.s-block .state,.chip-room.s-block .name{color:var(--magenta)}
 .chip-room.s-amber .state{color:var(--amber)}
 .chip-room.s-live .state{color:var(--text)}
@@ -66,6 +66,46 @@ button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline-color:var(
 .crew{position:relative;width:72px;height:72px;transform:translate(-50%,-92%) scale(var(--z));transform-origin:50% 92%;display:grid;place-items:end center}
 .crew .chibi{width:72px;height:72px;filter:drop-shadow(0 6px 4px rgba(0,0,0,.55))}
 .crew .tag{position:absolute;left:50%;top:100%;transform:translate(-50%,2px);font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);white-space:nowrap}
+/* CDH-0033 B. The authored SVG stays intact. These wrappers place and face the
+   existing drawing. A projected worktop occludes its lower body; words remain
+   siblings outside every pose, facing and occlusion wrapper. */
+.crew-occlusion,
+.crew-pose,
+.crew-facing {
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 92%;
+}
+
+.crew-pose {
+  --crew-post-y: 0px;
+  --crew-lean: 0deg;
+  --crew-squat: 1;
+  transform: translateY(var(--crew-post-y)) rotate(var(--crew-lean)) scaleY(var(--crew-squat));
+}
+
+.crew-facing {
+  transform: rotateY(var(--crew-turn, 0deg));
+  transition: transform var(--response) var(--ease);
+}
+
+.crew-pose[data-posture="seated"] {
+  --crew-squat: .92;
+}
+
+.crew-pose[data-posture="lectern"] {
+  --crew-lean: var(--crew-post-lean, -6deg);
+}
+
+.crew-pose[data-posture="bench"] {
+  --crew-lean: var(--crew-post-lean, -2deg);
+}
+
+html[data-render-profile="phone"] .crew-pose,
+html[data-render-profile="phone"] .crew-facing {
+  transform: none;
+  transition: none;
+}
 /* CDH-0017 CW16: a bubble hangs below its crew member's tag, never above it, so it cannot cover a room's chip (chips sit above the back wall; bubbles fall toward the floor) */
 .bubble{position:absolute;left:50%;top:calc(100% + 16px);transform:translateX(-50%);max-width:260px;min-width:120px;background:var(--surface);border:1px solid var(--rule);padding:8px;font-size:11px;line-height:1.45;color:var(--text);white-space:normal;text-align:left;opacity:0;transition:opacity var(--state) var(--ease)}
 .bubble::after{content:"";position:absolute;left:50%;top:0;width:6px;height:6px;background:var(--surface);border-left:1px solid var(--rule);border-top:1px solid var(--rule);transform:translate(-50%,-4px) rotate(45deg)}
@@ -74,7 +114,7 @@ button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline-color:var(
 .bubble:not(.show){visibility:hidden}
 #dispatch{margin:0;padding:8px 0;border-bottom:1px solid var(--rule);font-size:11px;overflow-wrap:anywhere}
 .bubble .t{color:var(--dim);margin-right:8px}
-.chip-room .last-event{display:block;max-width:205px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--text)}
+.chip-room .last-event{display:block;max-width:var(--sign-content-width,205px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--text)}
 .bubble .chip{margin-left:8px;vertical-align:1px}
 /* the followed room's runs, on the right */
 .pane{position:fixed;right:40px;top:var(--hudtop,128px);width:360px;max-width:calc(100vw - 80px);max-height:calc(100vh - 224px);overflow:auto;z-index:6;background:rgba(17,21,28,.92);border:1px solid var(--rule);padding:8px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -479,7 +519,7 @@ function mergeStaticMeshes(group,meshes){
 
 
 function buildInterior(){
-const interiorGroup=new THREE.Group();interiorGroup.name='inhabited-concourse';scene.add(interiorGroup);const interiorRooms={};const staticMeshes=[];
+const interiorGroup=new THREE.Group();interiorGroup.name='inhabited-concourse';scene.add(interiorGroup);const interiorRooms={};const staticMeshes=[],solidOccluders=[];
 const matIvory=stationSurface({color:'#8b9d9e',roughness:.62,metalness:.34},{color:'#8b9d9e',roughness:.48,metalness:.4});
 const matCopper=stationSurface({color:'#916546',roughness:.38,metalness:.7},{color:'#b5885d',roughness:.36,metalness:.72});
 const matInset=new THREE.MeshStandardMaterial({color:'#10232c',roughness:.65,metalness:.35});
@@ -490,6 +530,12 @@ function box(w,h,d,x,y,z,mat,lines){
   const g=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(g,mat);m.position.set(x,y,z);m.castShadow=!mat.transparent;m.receiveShadow=true;interiorGroup.add(m);staticMeshes.push(m);
   if(lines){const l=new THREE.LineSegments(new THREE.EdgesGeometry(g),lines);l.position.copy(m.position);if(lines===lineDash)l.computeLineDistances();interiorGroup.add(l);if(lines===lineCyan)hullLines.push(l);}
   return m;
+}
+// B sightlines retain the exact bounds of the existing solid architecture.
+// These are CPU records only; glass and furniture never enter the list.
+function solidBox(id,w,h,d,x,y,z,mat){
+  solidOccluders.push({id,bounds:new THREE.Box3(new THREE.Vector3(x-w/2,y-h/2,z-d/2),new THREE.Vector3(x+w/2,y+h/2,z+d/2))});
+  return box(w,h,d,x,y,z,mat);
 }
 function dynamicBox(...args){const m=box(...args);m.userData.dynamic=true;m.material=cloneSurface(m.material);return m;}
 function beam(a,b,width,material){const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),m=box(width,width,start.distanceTo(end),...(start.clone().add(end).multiplyScalar(.5).toArray()),material);m.lookAt(end);return m;}
@@ -527,15 +573,15 @@ for(const r of DESKTOP_ROOMS){
   const signLow=r.id==='engine'||r.id==='dock';
   box(r.w-.12,.08,r.d-.12,cx,.04,cz,r.phase2?matHull:matFloor,lines);
   // Deep side walls, a pressure lintel and an open front turn each bay into a room.
-  for(const x of [r.x,r.x+r.w]){box(.22,5.5,r.d,x,2.75,cz,matWall);box(.44,5.65,.5,x,2.82,front,matIvory);box(.065,4.5,.53,x+(x<cx?.25:-.25),2.6,front,matLamp);}
-  box(r.w,1.05,.5,cx,5.15,front,matWall);box(r.w-.5,.07,.58,cx,4.61,front,matWarmLamp);
+  for(const x of [r.x,r.x+r.w]){const side=x<cx?'left':'right';solidBox(`${r.id}-${side}-wall`,.22,5.5,r.d,x,2.75,cz,matWall);solidBox(`${r.id}-${side}-pillar`,.44,5.65,.5,x,2.82,front,matIvory);box(.065,4.5,.53,x+(x<cx?.25:-.25),2.6,front,matLamp);}
+  solidBox(`${r.id}-lintel`,r.w,1.05,.5,cx,5.15,front,matWall);box(r.w-.5,.07,.58,cx,4.61,front,matWarmLamp);
   box(r.w-.2,.08,r.d,cx,5.72,cz,matGlass);
   // Windows open behind the bridge and work bays; archive and engine are solid.
   if(['bridge','workshop','review','dock'].includes(r.id)){
-    box(r.w-.3,1.1,.18,cx,.55,r.z,matWall);box(r.w-.3,.75,.18,cx,5.03,r.z,matWall);
-    for(const dx of [-.32,.32])box(.12,3.7,.22,cx+dx*r.w,2.9,r.z,matIvory);
+    solidBox(`${r.id}-back-sill`,r.w-.3,1.1,.18,cx,.55,r.z,matWall);solidBox(`${r.id}-back-header`,r.w-.3,.75,.18,cx,5.03,r.z,matWall);
+    for(const dx of [-.32,.32])solidBox(`${r.id}-window-post-${dx}`, .12,3.7,.22,cx+dx*r.w,2.9,r.z,matIvory);
     box(r.w-.3,3.65,.035,cx,2.92,r.z,matGlass);
-  }else box(r.w-.2,5.5,.18,cx,2.75,r.z,matWall);
+  }else solidBox(`${r.id}-back-wall`,r.w-.2,5.5,.18,cx,2.75,r.z,matWall);
   const furniture={desks:[],bench:null,lectern:null,airlockDoor:null,archiveDoor:null,archiveHinge:null,engine:[]};
   for(const [sx,sz]of r.seats){
     if(r.phase2||r.id==='airlock')continue;
@@ -573,7 +619,7 @@ for(const side of [-1,1]){
 }
 
 mergeStaticMeshes(interiorGroup,staticMeshes);
-return {group:interiorGroup,rooms:interiorRooms};
+return {group:interiorGroup,rooms:interiorRooms,solidOccluders};
 }
 function buildPhone(){
   const group=new THREE.Group();group.name='phone-rooms';scene.add(group);const rooms={};
@@ -607,6 +653,7 @@ const fill=new THREE.DirectionalLight('#87cfff',.70);fill.position.set(8,6,-8);i
 function requestShadowUpdate(){renderer.shadowMap.needsUpdate=true;key.shadow.needsUpdate=true;}
 function anchor(el,decorative){const wrapper=document.createElement('div');if(decorative)wrapper.setAttribute('aria-hidden','true');wrapper.appendChild(el);return wrapper;}
 const roomObjs={};
+let choreography=null;
 for(const r of ROOMS){
   const el=document.createElement('button');el.type='button';el.className='chip-room'+(r.phase2?' phase2':'');
   el.innerHTML=`<span class="name"><b>${r.n}</b>${r.name}</span><span class="state">${r.phase2?'phase 2 · inactive':'empty'}</span>`;
@@ -628,8 +675,7 @@ function selectStageProfile(next){
   if(!profileReady){target.copy(HOME);cameraEye.copy(HOME_EYE);wantTarget.copy(target);wantEye.copy(cameraEye);}
   if(changed&&profileReady){
     const o=following&&roomObjs[following];target.copy(o?o.view.target:HOME);cameraEye.copy(o?o.view.eye:HOME_EYE);wantTarget.copy(target);wantEye.copy(cameraEye);zoom=wantZoom=phone&&following?1.9:1;cameraMotion=null;
-    for(const run of runs.values())if(run.obj){const seat=roomObjs[run.room].r.seats[run.seat||0];run.obj.position.set(seat[0],0,seat[1]);run.obj.center.set(phone?.5:0,phone?.5:0);run.walk0=undefined;}
-    for(const f of Object.values(fixtures)){const seat=roomObjs[f.room].r.seats[0];f.obj.position.set(seat[0],0,seat[1]);f.obj.center.set(phone?.5:0,phone?.5:0);}
+    // B recomputes every post and settles travel once after a profile change.
   }
 }
 
@@ -928,7 +974,7 @@ function syncPost(){
   if(dof){dof.camera=camera;dof.enabled=!phone&&!reduced&&profileReady&&Boolean(following);dof.uniforms.focus.value=cameraEye.distanceTo(target);dof.uniforms.aspect.value=camera.aspect;}
   document.documentElement.dataset.bloom=bloom.enabled?'on':'off';
 }
-function setMotion(value){reduced=value;syncPost();document.documentElement.dataset.motion=reduced?'reduced':'full';if(reduced&&profileReady){setPaused(true);settleCamera(performance.now());for(const run of runs.values())if(run.obj&&run.to){run.obj.position.copy(run.to);run.walk0=undefined;if(run.leaving&&run.remove){run.remove();run.removeAfter=0;}}requestShadowUpdate();}}
+function setMotion(value){reduced=value;syncPost();document.documentElement.dataset.motion=reduced?'reduced':'full';if(reduced&&profileReady){setPaused(true);settleCamera(performance.now());choreography?.tick();requestShadowUpdate();}}
 rmq.addEventListener('change',e=>setMotion(e.matches));
 function layoutHud(){const top=document.querySelector('.hud.top').offsetHeight,bottom=document.querySelector('.hud.bottom').offsetHeight;if(top===layoutHud.top&&bottom===layoutHud.bottom)return;layoutHud.top=top;layoutHud.bottom=bottom;document.documentElement.style.setProperty('--hudtop',(top+8)+'px');document.documentElement.style.setProperty('--hudbottom',(bottom+8)+'px');}
 function resize(){
@@ -959,26 +1005,626 @@ function setFollowing() {
   renderPane();
 }
 
+// ---------------------------------------------------------------- crew choreography
+// CDH-0033 B: exact SVG cast, authored promenade legs and word-derived props.
+function createStationChoreography({
+  THREE, roomObjs, MOTION, easeOut, scene, requestShadowUpdate,
+  getDockGate, getMotionClock, getViewState, getCamera, getRenderCamera, getViewport, getOccluders
+}) {
+  const people = new Map();
+  const mirrors = new Map();
+  const departures = [];
+  const right = new THREE.Vector3();
+  const direction = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  const projected = new THREE.Vector3();
+  const sightRay = new THREE.Ray();
+  const sightTarget = new THREE.Vector3();
+  const sightHit = new THREE.Vector3();
+  const cameraUp = new THREE.Vector3();
+  const floorY = .12;
+  const maxLegDistance = 3;
+  const nativeFacing = {builder: -1, reviewer: 1, arbiter: 1, guard: 1, scribe: -1, michou: 1, stranger: 1};
+  let previousReduced = null;
+  let previousProfile = null;
+  let previousCalm = null;
+
+  const colors = {
+    live: new THREE.Color('#39d0ff'),
+    amber: new THREE.Color('#ffb02e'),
+    refused: new THREE.Color('#ff3d7f')
+  };
+
+  function gatePoint() {
+    const gate = getDockGate();
+    return gate?.isVector3
+      ? new THREE.Vector3(gate.x, floorY, gate.z)
+      : new THREE.Vector3(gate[0], floorY, gate[1]);
+  }
+
+  function doorwayPoint(room) {
+    const o = roomObjs[room];
+    return o.doorway?.isVector3
+      ? new THREE.Vector3(o.doorway.x, floorY, o.doorway.z)
+      : new THREE.Vector3(o.cx, floorY, o.r.z + o.r.d + .65);
+  }
+
+  function seatPoint(room, seat, actor) {
+    const o = roomObjs[room], desk = o.furniture?.desks?.[seat];
+    const p = o.r.seats[seat] || o.r.seats[0];
+    const home = desk?.seat?.isVector3 ? desk.seat.clone() : new THREE.Vector3(p[0], 0, p[1]);
+    home.y = getViewState().profile === 'phone' ? 0 : floorY;
+    if (getViewState().profile !== 'phone' && desk) {
+      // The exact builder has a floor-length jackhammer. Stand beside the bench
+      // with boots and tool on the floor, rather than raising both onto its top.
+      if (actor === 'builder') { home.x += 1.06; home.z += .40; }
+      else home.z -= .32; // The chair is behind the real worktop.
+    }
+    return home;
+  }
+
+  function waypoint(name, position, authored = true) { return {name, position, authored}; }
+
+  function distinctPoints(points) {
+    return points.filter((p, i) => !i || p.position.distanceToSquared(points[i - 1].position) > .001);
+  }
+
+  function walkingSteps(points) {
+    const steps = [points[0]];
+    for (let i = 1; i < points.length; i++) {
+      const from = points[i - 1], to = points[i];
+      const count = Math.max(1, Math.ceil(from.position.distanceTo(to.position) / maxLegDistance));
+      for (let n = 1; n < count; n++) steps.push(waypoint(`${from.name}-to-${to.name}-step-${n}`,
+        new THREE.Vector3().lerpVectors(from.position, to.position, n / count), false));
+      steps.push(to);
+    }
+    return steps;
+  }
+
+  function routeToPost(room, seat, actor) {
+    const gate = gatePoint(), door = doorwayPoint(room), post = seatPoint(room, seat, actor);
+    // The open concourse runs in front of all seven bays. Its two approach
+    // bends keep arrivals out of neighboring walls and through the actual door.
+    const laneZ = Math.max(gate.z - 3.7, door.z + 2.1);
+    const thresholdZ = door.z - 1.0;
+    return walkingSteps(distinctPoints([
+      waypoint('dock', gate),
+      waypoint('concourse', new THREE.Vector3(gate.x, floorY, laneZ)),
+      waypoint(`${room}-approach`, new THREE.Vector3(door.x, floorY, laneZ)),
+      waypoint(`${room}-door`, door),
+      waypoint(`${room}-aisle`, new THREE.Vector3(door.x, floorY, thresholdZ)),
+      waypoint(`${room}-post-approach`, new THREE.Vector3(post.x, floorY, thresholdZ)),
+      waypoint(`${room}-post`, post)
+    ]));
+  }
+
+  function beginRoute(person, route, leaving = false) {
+    person.route = distinctPoints(route);
+    person.routeStart = getMotionClock();
+    person.phase = leaving ? 'leaving' : 'arriving';
+    person.routeDirection = leaving ? 'exit' : 'entry';
+    person.object.position.copy(person.route[0].position);
+    posture(person, 'walking');
+    person.occlusion.style.clipPath = 'none';
+    person.pose.style.setProperty('--crew-post-y', '0px');
+    person.clip = null; person.lift = null;
+  }
+
+  function posture(person, name) {
+    if (person.posture === name) return;
+    person.posture = name;
+    person.poseChangedAt = getMotionClock();
+    person.pose.dataset.posture = name;
+    setLean(person);
+  }
+
+  function setLean(person) {
+    const angle = person.posture === 'lectern' ? 6 : person.posture === 'bench' ? 2 : 0;
+    person.pose.style.setProperty('--crew-post-lean', `${angle * person.facing}deg`);
+  }
+
+  function face(person, toward) {
+    direction.copy(toward).sub(person.object.position);
+    const horizontal = direction.dot(right);
+    if (Math.abs(horizontal) < .025) return;
+    const facing = horizontal > 0 ? 1 : -1;
+    if (facing === person.facing) return;
+    person.facing = facing;
+    person.facingNode.style.setProperty('--crew-turn', facing === nativeFacing[person.actor] ? '0deg' : '180deg');
+    setLean(person);
+  }
+
+  function postPose(person) {
+    if (person.actor === 'builder') return 'bench';
+    if (person.actor === 'reviewer' || person.actor === 'arbiter') return 'lectern';
+    if (person.actor === 'guard') return 'standing';
+    return 'seated';
+  }
+
+  function atPost(person) {
+    person.object.position.copy(person.home);
+    person.route = null;
+    person.routeDirection = null;
+    person.phase = 'post';
+    posture(person, postPose(person));
+  }
+
+  function setAnimated(person, animated) {
+    if (person.animated === animated) return;
+    person.animated = animated;
+    person.svg.classList.toggle('is-animated', animated);
+  }
+
+  function removePerson(person, reason = 'detached') {
+    if (reason === 'departed' || reason === 'historical') {
+      departures.push({id: person.owner.id || person.actor, reason, at: getMotionClock(), position: person.object.position.toArray()});
+      if (departures.length > 8) departures.shift();
+    }
+    scene.remove(person.object);
+    person.object.element.remove();
+    people.delete(person.owner);
+  }
+
+  function attach(owner, {actor, room, seat = 0, historical = false, arrival = true, persistent = false}) {
+    const prior = people.get(owner);
+    if (prior) removePerson(prior);
+    const occlusion = document.createElement('div');
+    occlusion.className = 'crew-occlusion';
+    const pose = document.createElement('div');
+    pose.className = 'crew-pose';
+    const facingNode = document.createElement('div');
+    facingNode.className = 'crew-facing';
+    owner.svg.replaceWith(occlusion);
+    facingNode.append(owner.svg);
+    pose.append(facingNode);
+    occlusion.append(pose);
+    const person = {
+      owner, actor, room, seat, occlusion, pose, facingNode, svg: owner.svg,
+      object: owner.obj, home: seatPoint(room, seat, actor), phase: 'post',
+      route: null, routeStart: 0, routeDirection: null, posture: null,
+      facing: nativeFacing[actor], animated: null, persistent,
+      hydratedAtAttach: historical, attachedAt: getMotionClock(), poseChangedAt: getMotionClock(),
+      desk: null, topCorners: null, clip: null, lift: null,
+      paintVisible: true, sightline: null
+    };
+    owner.el.dataset.crewId = owner.id || `fixture:${actor}`;
+    owner.el.dataset.room = room;
+    people.set(owner, person);
+    const view = getViewState();
+    if (!arrival || historical || view.reduced || view.calm || view.profile === 'phone') atPost(person);
+    else beginRoute(person, routeToPost(room, seat, actor));
+    preparePost(person);
+    setAnimated(person, !view.reduced && !view.calm && view.profile !== 'phone');
+    return person;
+  }
+
+  function retire(owner) {
+    const person = people.get(owner);
+    if (!person) return;
+    if (person.phase === 'arriving') advanceRoute(person, getMotionClock());
+    const view = getViewState();
+    if (owner.historical || view.reduced || view.calm || view.profile === 'phone') {
+      removePerson(person, owner.historical ? 'historical' : 'departed'); return;
+    }
+    // A short-lived run can finish on its way in. Retrace only the route already
+    // reached, rather than walking through its unvisited room before departing.
+    let route;
+    if (person.phase === 'arriving' && person.route) {
+      const leg = Math.min(person.route.length - 2,
+        Math.floor((getMotionClock() - person.routeStart) / MOTION.travel));
+      route = [waypoint('turnaround', person.object.position.clone()), ...person.route.slice(0, leg + 1).reverse()];
+    } else {
+      route = [waypoint(`${person.room}-post`, person.object.position.clone()),
+        ...routeToPost(person.room, person.seat, person.actor).reverse().slice(1)];
+    }
+    beginRoute(person, route, true);
+  }
+
+  function detach(owner) {
+    const person = people.get(owner);
+    if (person) removePerson(person);
+  }
+
+  function advanceRoute(person, now) {
+    const route = person.route;
+    if (!route) return;
+    const elapsed = Math.max(0, now - person.routeStart);
+    const leg = Math.floor(elapsed / MOTION.travel);
+    if (leg >= route.length - 1) {
+      person.object.position.copy(route.at(-1).position);
+      if (person.phase === 'leaving') removePerson(person, 'departed');
+      else atPost(person);
+      return;
+    }
+    const progress = (elapsed - leg * MOTION.travel) / MOTION.travel;
+    person.object.position.lerpVectors(route[leg].position, route[leg + 1].position, easeOut(progress));
+    // Foot placement changes only. The SVG still uses its documented mode.
+    person.object.position.y += .035 * Math.sin(progress * Math.PI * 4) ** 2;
+    face(person, route[leg + 1].position);
+  }
+
+  function workTarget(person, out) {
+    const o = roomObjs[person.room], desk = o.furniture?.desks?.[person.seat];
+    // A's desk.position is the seat, not the work surface. Use the real mesh.
+    if (desk?.top) return desk.top.getWorldPosition(out);
+    out.copy(person.home); out.z += .55; return out;
+  }
+
+  function preparePost(person) {
+    person.desk = roomObjs[person.room].furniture?.desks?.[person.seat] || null;
+    person.topCorners = null; person.clip = null; person.lift = null;
+    if (!person.desk?.top || person.actor === 'builder') return;
+    const top = person.desk.top, dimensions = top.geometry.parameters;
+    top.updateWorldMatrix(true, false);
+    person.topCorners = [-1, 1].flatMap(x => [-1, 1].map(z =>
+      new THREE.Vector3(x * dimensions.width / 2, dimensions.height / 2, z * dimensions.depth / 2).applyMatrix4(top.matrixWorld)));
+  }
+
+  function placeAtWorktop(person, camera, viewport) {
+    if (!person.topCorners || person.phase !== 'post') return;
+    const {width, height, scale} = viewport;
+    projected.copy(person.object.position).project(camera);
+    const anchorX = (projected.x + 1) * width / 2, anchorY = (1 - projected.y) * height / 2;
+    // Seat height raises the original body behind the desk; the lower drawing
+    // is occluded by that desk, not redrawn into invented legs or a new mode.
+    const seatHeight = person.posture === 'lectern' ? .36 : .48;
+    projected.copy(person.object.position); projected.y += seatHeight; projected.project(camera);
+    const lift = ((1 - projected.y) * height / 2 - anchorY) / scale;
+    let left = Infinity, rightEdge = -Infinity, front = -Infinity;
+    for (const corner of person.topCorners) {
+      projected.copy(corner).project(camera);
+      left = Math.min(left, (projected.x + 1) * width / 2);
+      rightEdge = Math.max(rightEdge, (projected.x + 1) * width / 2);
+      front = Math.max(front, (1 - projected.y) * height / 2);
+    }
+    const x0 = ((left - anchorX) / scale + 36).toFixed(1);
+    const x1 = ((rightEdge - anchorX) / scale + 36).toFixed(1);
+    const cut = ((front - anchorY) / scale + 72 * .92).toFixed(1);
+    // A bottom notch is the desk's projected occlusion. The silhouette remains
+    // intact above and beside the real tabletop, including hats and props.
+    const clip = `polygon(-200px -200px,272px -200px,272px 272px,${x1}px 272px,${x1}px ${cut}px,${x0}px ${cut}px,${x0}px 272px,-200px 272px)`;
+    if (clip !== person.clip) { person.occlusion.style.clipPath = clip; person.clip = clip; }
+    const value = `${lift.toFixed(2)}px`;
+    if (value !== person.lift) { person.pose.style.setProperty('--crew-post-y', value); person.lift = value; }
+  }
+
+  function paceGuard(person, now) {
+    const legTime = MOTION.travel * 4;
+    const phase = (now % (legTime * 2)) / legTime;
+    const forward = phase < 1;
+    const p = forward ? phase : 2 - phase;
+    const extent = Math.min(.85, roomObjs[person.room].r.w * .22);
+    person.object.position.copy(person.home);
+    person.object.position.x += -extent + 2 * extent * easeOut(p);
+    person.object.position.y += .025 * Math.sin(p * Math.PI * 6) ** 2;
+    point.copy(person.object.position); point.x += forward ? 1 : -1;
+    face(person, point);
+    posture(person, 'walking');
+  }
+
+  function findBlocker(target, camera) {
+    if (getViewState().profile === 'phone') return null;
+    camera.getWorldPosition(sightRay.origin);
+    sightRay.direction.copy(target).sub(sightRay.origin);
+    const length = sightRay.direction.length();
+    if (length < .001) return null;
+    sightRay.direction.multiplyScalar(1 / length);
+    let blocker = null, nearest = length - .005;
+    // Seven bays have 54 fixed solid bounds. No scene traversal or raycaster
+    // allocation is required, and the open front/concourse remains a sightline.
+    for (const solid of getOccluders()) {
+      if (!sightRay.intersectBox(solid.bounds, sightHit)) continue;
+      const distance = sightRay.origin.distanceTo(sightHit);
+      if (distance < nearest) { blocker = solid; nearest = distance; }
+    }
+    return blocker ? {solid: blocker, distance: nearest} : null;
+  }
+
+  function hasSightline(target, camera) { return !findBlocker(target, camera); }
+
+  function setPaintVisible(person, visible) {
+    if (visible === person.paintVisible) return;
+    person.paintVisible = visible;
+    // Hide the inner crew wrapper. CSS2DRenderer owns the outer display, and
+    // a bubble's explicit visibility must not escape a blocked parent.
+    person.owner.el.style.display = visible ? '' : 'none';
+    person.owner.el.style.visibility = visible ? '' : 'hidden';
+  }
+
+  function placeVisibility(person, camera, viewport) {
+    projected.copy(person.object.position).applyMatrix4(camera.matrixWorldInverse);
+    const worldPerPixel = camera.isPerspectiveCamera
+      ? 2 * Math.max(.01, -projected.z) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / camera.zoom / viewport.height
+      : (camera.top - camera.bottom) / camera.zoom / viewport.height;
+    cameraUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    const upperBodyPixels = (36 - parseFloat(person.lift || 0)) * viewport.scale;
+    sightTarget.copy(person.object.position).addScaledVector(cameraUp, upperBodyPixels * worldPerPixel);
+    const hit = findBlocker(sightTarget, camera);
+    setPaintVisible(person, !hit);
+    if (!person.sightline) person.sightline = {origin: new THREE.Vector3(), target: new THREE.Vector3(), solid: null, distance: 0, blockerDistance: null};
+    person.sightline.origin.copy(sightRay.origin); person.sightline.target.copy(sightTarget);
+    person.sightline.solid = hit?.solid || null;
+    person.sightline.distance = sightRay.origin.distanceTo(sightTarget);
+    person.sightline.blockerDistance = hit?.distance ?? null;
+  }
+
+  function collectMaterials(node) {
+    const materials = new Set();
+    if (!node) return [];
+    const visit = object => {
+      if (!object) return;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (material?.emissive) materials.add(material);
+      }
+    };
+    if (Array.isArray(node)) node.forEach(child => child?.traverse ? child.traverse(visit) : visit(child));
+    else if (node.traverse) node.traverse(visit);
+    else visit(node);
+    return [...materials].map(material => ({
+      material, base: material.emissive.clone(), intensity: material.emissiveIntensity
+    }));
+  }
+
+  function emissive(entries, color, amount, strength) {
+    for (const entry of entries) {
+      entry.material.emissive.copy(entry.base).lerp(color, amount);
+      entry.material.emissiveIntensity = entry.intensity + (strength - entry.intensity) * amount;
+    }
+  }
+
+  function prepareRoom(o) {
+    if (mirrors.has(o.r.id)) return mirrors.get(o.r.id);
+    const furniture = o.furniture || {};
+    const state = {
+      o, bench: collectMaterials(furniture.bench), lectern: collectMaterials(furniture.lectern),
+      door: collectMaterials(furniture.airlockDoor), vault: collectMaterials(furniture.archiveDoor),
+      engine: collectMaterials(furniture.engine), hinge: furniture.archiveHinge,
+      hingeRest: furniture.archiveHinge?.rotation.y || 0,
+      current: [0, 0, 0, 0], from: [0, 0, 0, 0], want: [0, 0, 0, 0],
+      start: 0, moving: false, flashStart: 0, source: null, initialized: false
+    };
+    mirrors.set(o.r.id, state);
+    return state;
+  }
+
+  function paintRoom(state, now, still) {
+    const [working, transient, refused, open] = state.current;
+    emissive(state.bench, colors.live, working, .34);
+    emissive(state.lectern, colors.amber, transient, .42);
+    const pulse = refused ? (still ? 1 : .66 + .34 * Math.cos((now - state.flashStart) / MOTION.travel * Math.PI * 2)) : 0;
+    emissive(state.door, colors.refused, refused * pulse, .68);
+    emissive(state.vault, colors.live, open, .15);
+    if (state.hinge) {
+      const angle = state.hingeRest + open * 1.05;
+      if (Math.abs(state.hinge.rotation.y - angle) > .00001) {
+        state.hinge.rotation.y = angle;
+        requestShadowUpdate();
+      }
+    }
+    if (state.o.r.phase2) {
+      state.o.light.intensity = 0;
+      if (state.o.practical) state.o.practical.intensity = 0;
+      for (const entry of state.engine) entry.material.emissiveIntensity = 0;
+    }
+  }
+
+  function mirror(snap) {
+    const view = getViewState(), now = getMotionClock();
+    if (view.profile === 'phone') return;
+    for (const room of snap.rooms) {
+      const state = prepareRoom(roomObjs[room.r.id]);
+      const want = [
+        room.r.id === 'workshop' && room.here.some(x => x.word === 'working') ? 1 : 0,
+        room.r.id === 'review' && room.here.some(x => x.word === 'transient') ? 1 : 0,
+        room.r.id === 'airlock' && room.state.startsWith('refused ·') ? 1 : 0,
+        room.r.id === 'archive' && room.dispatch?.speaker === 'kgme.sync' && room.dispatch.kind === 'outcome' ? 1 : 0
+      ];
+      state.source = {
+        snapshotAt: snap.now, state: room.state,
+        rows: room.here.map(x => ({id: x.run.id, word: x.word})),
+        dispatch: room.dispatch ? {id: room.dispatch.id, speaker: room.dispatch.speaker, kind: room.dispatch.kind, ts: room.dispatch.ts} : null
+      };
+      // The first snapshot is the hydrated scene. A past sync/refusal does not
+      // replay a door tween or pulse just because this renderer has attached.
+      if (!state.initialized) {
+        state.current = want.slice(); state.from = want.slice(); state.want = want;
+        state.initialized = true; state.moving = false; state.flashStart = now;
+        paintRoom(state, now, view.reduced || view.calm); continue;
+      }
+      if (want.some((value, index) => value !== state.want[index])) {
+        if (want[2] && !state.want[2]) state.flashStart = now;
+        state.from = state.current.slice(); state.want = want;
+        state.start = now; state.moving = !view.reduced && !view.calm;
+        if (view.reduced || view.calm) state.current = want.slice();
+      }
+      if (view.reduced || view.calm || !state.moving) paintRoom(state, now, view.reduced || view.calm);
+    }
+  }
+
+  function tick() {
+    const view = getViewState(), now = getMotionClock();
+    const profileChanged = previousProfile !== view.profile;
+    if (profileChanged) {
+      for (const person of people.values()) {
+        if (previousProfile !== null && person.phase === 'leaving') { removePerson(person, 'departed'); continue; }
+        person.home.copy(seatPoint(person.room, person.seat, person.actor));
+        person.object.center.set(view.profile === 'phone' ? .5 : 0, view.profile === 'phone' ? .5 : 0);
+        preparePost(person);
+        if (previousProfile !== null) atPost(person);
+        person.occlusion.style.clipPath = 'none';
+        person.pose.style.setProperty('--crew-post-y', '0px');
+        if (view.profile === 'phone') { setPaintVisible(person, true); person.sightline = null; }
+      }
+    }
+    // After the one profile-entry settlement, the phone does no route, pose,
+    // fixture or material animation loop. New arrivals attach at their posts.
+    if (view.profile === 'phone') {
+      if (profileChanged) {
+        for (const person of people.values()) {
+          setAnimated(person, false);
+          person.pose.dataset.posture = 'standing';
+          if (person.phase === 'leaving') removePerson(person, 'departed');
+          else atPost(person);
+        }
+      }
+      previousProfile = 'phone'; previousReduced = view.reduced; previousCalm = view.calm; return;
+    }
+    previousProfile = view.profile;
+    // The wall never accumulates unfinished journeys. New events attach and
+    // settle directly while it is shown, and reopening has no stale travel.
+    if (view.calm) {
+      if (previousCalm !== true) {
+        for (const person of people.values()) {
+          setAnimated(person, false);
+          if (person.phase === 'leaving') removePerson(person, 'departed');
+          else atPost(person);
+        }
+        for (const state of mirrors.values()) {
+          state.current = state.want.slice(); state.moving = false;
+          paintRoom(state, now, true);
+        }
+      }
+      previousCalm = true; previousReduced = view.reduced; return;
+    }
+    previousCalm = false;
+    const full = !view.reduced && !view.calm && view.profile !== 'phone';
+    const camera = getCamera(), renderCamera = getRenderCamera(), viewport = getViewport();
+    right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    const settle = view.reduced && previousReduced !== true;
+    previousReduced = view.reduced;
+    for (const person of people.values()) {
+      setAnimated(person, full);
+      if (settle) {
+        if (person.phase === 'leaving') { removePerson(person, 'departed'); continue; }
+        atPost(person);
+      }
+      if (person.route && !view.reduced) advanceRoute(person, now);
+      if (!people.has(person.owner)) continue;
+      if (person.phase === 'post') {
+        if (person.actor === 'guard' && !view.reduced) paceGuard(person, now);
+        else if (person.actor === 'michou' && view.following) {
+          const room = roomObjs[view.following]; point.set(room.cx, floorY, room.cz); face(person, point);
+        } else {
+          face(person, workTarget(person, point));
+          posture(person, postPose(person));
+        }
+        placeAtWorktop(person, camera, viewport);
+      }
+      placeVisibility(person, renderCamera, viewport);
+    }
+    if (view.calm || view.profile === 'phone') return;
+    for (const state of mirrors.values()) {
+      if (view.reduced) {
+        if (state.moving || settle) { state.current = state.want.slice(); state.moving = false; paintRoom(state, now, true); }
+        continue;
+      }
+      if (state.moving) {
+        const p = Math.min(1, Math.max(0, (now - state.start) / MOTION.state));
+        const e = easeOut(p);
+        for (let i = 0; i < 4; i++) state.current[i] = state.from[i] + (state.want[i] - state.from[i]) * e;
+        if (p === 1) state.moving = false;
+        paintRoom(state, now, false);
+      } else if (state.current[2]) paintRoom(state, now, false);
+    }
+  }
+
+  function reset() {
+    for (const person of [...people.values()]) {
+      if (person.persistent) atPost(person);
+      else removePerson(person);
+    }
+    for (const state of mirrors.values()) {
+      state.current.fill(0); state.from.fill(0); state.want.fill(0); state.moving = false;
+      state.initialized = false; state.source = null;
+      paintRoom(state, getMotionClock(), true);
+    }
+    departures.length = 0;
+    previousReduced = null; previousProfile = null; previousCalm = null;
+  }
+
+  function freezeCopy(value) {
+    if (!value || typeof value !== 'object') return value;
+    for (const item of Object.values(value)) freezeCopy(item);
+    return Object.freeze(value);
+  }
+
+  function diagnostics() {
+    const now = getMotionClock();
+    const crew = [...people.values()].map(person => {
+      const route = person.route;
+      const leg = route ? Math.min(route.length - 2, Math.max(0, Math.floor((now - person.routeStart) / MOTION.travel))) : -1;
+      const active = leg >= 0 ? {index: leg, name: `${route[leg].name}-to-${route[leg + 1].name}`,
+        from: route[leg].position.toArray(), to: route[leg + 1].position.toArray(),
+        progress: Math.min(1, Math.max(0, (now - person.routeStart - leg * MOTION.travel) / MOTION.travel))} : null;
+      return {
+        id: person.owner.id || `fixture:${person.actor}`, actor: person.actor, room: person.room,
+        fixture: person.persistent, position: person.object.position.toArray(), phase: person.phase,
+        routeDirection: person.routeDirection, activeLeg: active,
+        route: route ? route.map(p => ({name: p.name, position: p.position.toArray(), authored: p.authored})) : [],
+        routeDuration: route ? Math.max(0, route.length - 1) * MOTION.travel : 0,
+        destination: route ? route.at(-1).position.toArray() : person.home.toArray(),
+        hydratedAtAttach: person.hydratedAtAttach, historical: Boolean(person.owner.historical),
+        settled: person.phase === 'post', seat: person.seat,
+        settledSeat: person.phase === 'post' ? person.home.toArray() : null,
+        posture: person.posture, facing: person.facing, mode: person.svg.getAttribute('class').match(/mode-(\S+)/)?.[1] || null,
+        animated: person.animated, poseClock: now, poseChangedAt: person.poseChangedAt,
+        routeStartedAt: person.routeStart, attachedAt: person.attachedAt,
+        postLift: person.lift, tabletopOcclusion: Boolean(person.clip),
+        paintVisible: person.paintVisible,
+        sightline: person.sightline ? {blocked: Boolean(person.sightline.solid),
+          blocker: person.sightline.solid ? {id: person.sightline.solid.id, min: person.sightline.solid.bounds.min.toArray(), max: person.sightline.solid.bounds.max.toArray()} : null,
+          origin: person.sightline.origin.toArray(), target: person.sightline.target.toArray(),
+          distance: person.sightline.distance, blockerDistance: person.sightline.blockerDistance} : null,
+        until: person.owner.until || 0, bubbleUntil: person.owner.bubbleUntil || 0
+      };
+    });
+    const materials = entries => entries.map(({material}) => ({color: material.emissive.toArray(), intensity: material.emissiveIntensity}));
+    const props = [...mirrors].map(([room, state]) => ({
+      room, source: state.source ? {...state.source, rows: state.source.rows.map(x => ({...x})), dispatch: state.source.dispatch ? {...state.source.dispatch} : null} : null,
+      target: {working: state.want[0], transient: state.want[1], refused: state.want[2], open: state.want[3]},
+      actual: {working: state.current[0], transient: state.current[1], refused: state.current[2], open: state.current[3],
+        bench: materials(state.bench), lectern: materials(state.lectern), door: materials(state.door),
+        vault: materials(state.vault), engine: materials(state.engine),
+        hingeY: state.hinge?.rotation.y ?? null, roomLight: state.o.light.intensity},
+      moving: state.moving, transitionStartedAt: state.start, flashStartedAt: state.flashStart
+    }));
+    return freezeCopy({profile: getViewState().profile, phonePostsOnly: true, motionClock: now,
+      legDuration: MOTION.travel, maxLegDistance,
+      occluders: getViewState().profile === 'phone' ? [] : getOccluders().map(s => ({id: s.id, min: s.bounds.min.toArray(), max: s.bounds.max.toArray()})),
+      crew, props, departures: departures.map(x => ({...x, position: x.position.slice()}))});
+  }
+
+  return Object.freeze({attach, retire, detach, reset, mirror, tick, routeToPost, hasSightline, diagnostics});
+}
+
+choreography=createStationChoreography({
+  THREE,roomObjs,MOTION,easeOut,scene,requestShadowUpdate,
+  getDockGate:()=>DOCK_GATE,
+  getMotionClock:()=>motionClock,
+  getViewState:()=>({reduced,calm:document.body.classList.contains('calm'),profile:renderProfile,following}),
+  getCamera:()=>labelCamera,
+  getRenderCamera:()=>camera,
+  getOccluders:()=>desktopSet.solidOccluders,
+  getViewport:()=>({width:innerWidth,height:innerHeight,scale:renderProfile==='phone'?zoom:following?1.45:1.05})
+});
+
 // ---------------------------------------------------------------- crew objects
 function placeRun(run) {
   const o = roomObjs[run.room];
   let seat = o.r.seats.findIndex((s, i) => !o.occupied.has(i)); if (seat < 0) seat = 0;
-  o.occupied.add(seat); run.seat = seat;
-  const [sx, sz] = o.r.seats[seat];
+  o.occupied.add(seat); run.seat = seat; run.leaving = false;
   const el = document.createElement('div'); el.className = 'crew';
   const svg = chibi(run.actor, 'working', false); el.appendChild(svg);
   const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = run.mapping; el.appendChild(tag);
   const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub);
   const obj = new CSS2DObject(anchor(el));if(renderProfile!=='phone')obj.center.set(0,0);scene.add(obj);   // AUDIT-CDH-0013 F6: the portrait is decorative (aria-hidden on the svg); the tag and the bubble are text
   run.el = el; run.svg = svg; run.bubble = bub; run.obj = obj;
-  run.from = new THREE.Vector3(DOCK_GATE[0], 0, DOCK_GATE[1]); run.to = new THREE.Vector3(sx, 0, sz); run.walk0 = motionClock;
-  obj.position.copy(reduced||run.historical?run.to:run.from);if(run.historical)run.walk0=undefined;
+  choreography.attach(run,{actor:run.actor,room:run.room,seat,historical:run.historical});
 }
 function retireRun(run) {
   const o = roomObjs[run.room]; o.occupied.delete(run.seat);
-  run.from = run.obj.position.clone(); run.to = new THREE.Vector3(DOCK_GATE[0], 0, DOCK_GATE[1]); run.walk0 = motionClock; run.leaving = true;
-  const remove = () => { scene.remove(run.obj); run.obj.element.remove(); };
-  if(reduced||run.historical)remove();else{run.removeAfter=motionClock+MOTION.travel;run.remove=remove;}
+  run.leaving = true;
+  choreography.retire(run);
 }
 function say(run, e) {
   const [chip, cls] = chipFor(e);
@@ -1020,6 +1666,7 @@ function fixture(actor, room, mode) {
   const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub);
   const obj = new CSS2DObject(anchor(el));if(renderProfile!=='phone')obj.center.set(0,0);obj.position.set(sx,0,sz);scene.add(obj);
   fixtures[actor] = { el, svg, bubble: bub, obj, room, mode, until: 0, last: null };
+  choreography.attach(fixtures[actor],{actor,room,seat:0,arrival:false,persistent:true});
 }
 
 // ---------------------------------------------------------------- apply events as the clock passes them
@@ -1051,18 +1698,18 @@ function fixtureSpeaks(f,e,chip,historical=false){
 
 let arbiter = null;
 function arbiterSpeaks(e,historical=false) {
-  if (!arbiter) { const o = roomObjs.review; const [sx, sz] = o.r.seats[2]; const el = document.createElement('div'); el.className = 'crew'; const svg = chibi('arbiter', 'working', false); el.appendChild(svg); const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'arbiter.*'; el.appendChild(tag); const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub); const obj = new CSS2DObject(anchor(el)); obj.position.set(sx, 0, sz); scene.add(obj); arbiter = { el, svg, bubble: bub, obj, last: null }; }
+  if (!arbiter) { const o = roomObjs.review; const [sx, sz] = o.r.seats[2]; const el = document.createElement('div'); el.className = 'crew'; const svg = chibi('arbiter', 'working', false); el.appendChild(svg); const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'arbiter.*'; el.appendChild(tag); const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub); const obj = new CSS2DObject(anchor(el));if(renderProfile!=='phone')obj.center.set(0,0);obj.position.set(sx,0,sz);scene.add(obj);arbiter={el,svg,bubble:bub,obj,last:null};choreography.attach(arbiter,{actor:'arbiter',room:'review',seat:2,arrival:false,historical}); }
   arbiter.last = e;
   arbiter.bubble.innerHTML = `<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}<span class="chip c-none">note</span>`; if(!historical)showBubble(arbiter,'review');arbiter.until=historical?0:motionClock+12000;if(historical)setMode(arbiter.svg,'idle');
 }
 
 function resetReplay() {
-  for (const run of runs.values()) if (run.obj) { scene.remove(run.obj); run.obj.element.remove(); }
+  choreography.reset();
   roomBubbles.clear();
   runs.clear(); for (const o of Object.values(roomObjs)) o.occupied.clear();
   for (const w of Object.values(wallRooms)) w.rows.replaceChildren();
   document.getElementById('panerows').replaceChildren();
-  if (arbiter) { scene.remove(arbiter.obj); arbiter.obj.element.remove(); arbiter = null; }
+  arbiter = null;
   for (const f of Object.values(fixtures)) { f.last = null; f.until = 0; f.bubble.classList.remove('show'); f.bubbleUntil = 0; setMode(f.svg, f.mode); }
   roomObjs.airlock.flash = 0;
   cursor = 0; clock = START; replayHydrating=true;
@@ -1150,6 +1797,7 @@ function renderWords(now) {
   lineCyan.color.set(hullColor);if(renderProfile!=='phone')lineCyan.color.multiplyScalar(2);
   document.getElementById('frame').style.setProperty('--hull', hullColor);
   document.getElementById('frame').style.setProperty('--hullglow', snap.halt ? 'rgba(255,61,127,.14)' : 'rgba(57,208,255,.10)');
+  choreography.mirror(snap);
   renderPane(snap); renderWall(snap);
 }
 // rows are keyed by run and updated in place, so a focused row survives every refresh (AUDIT-CDH-0011 S4)
@@ -1241,6 +1889,7 @@ function setCalm(on) {
   document.body.classList.toggle('calm', on);
   const wall = document.getElementById('wall'); wall.hidden = !on;
   if (on) renderWords(clock); else resize();   // F2: the stage is shown again; size it before the next frame
+  choreography.tick();
 }
 
 // ---------------------------------------------------------------- keys (page-local, a drawing of the cockpit's)
@@ -1277,7 +1926,8 @@ function keepRoomFocusVisible() {
 // gap and width budget; only their physical anchor changes for the viewport.
 function placeDoorSigns(){
   const w=stage.clientWidth,h=stage.clientHeight,top=(layoutHud.top||0)+8,bottom=h-(layoutHud.bottom||0)-8;
-  const items=ROOMS.map(r=>{const o=roomObjs[r.id];o.chip.position.copy(o.signHome);if(r.id===following&&renderProfile!=='phone')o.chip.position.set(o.cx+1.45,3.4,o.front+.1);return {o,width:o.chipEl.offsetWidth,height:o.chipEl.offsetHeight};});
+  const pairedWidth=renderProfile==='phone'&&!following?Math.min(205,(w-40)/2-10):205;
+  const items=ROOMS.map(r=>{const o=roomObjs[r.id],cap=(['bridge','workshop','review','engine'].includes(r.id)?pairedWidth:205)+'px';if(o.chipEl.style.getPropertyValue('--sign-content-width')!==cap)o.chipEl.style.setProperty('--sign-content-width',cap);o.chip.position.copy(o.signHome);if(r.id===following&&renderProfile!=='phone')o.chip.position.set(o.cx+1.45,3.4,o.front+.1);return {o,width:o.chipEl.offsetWidth,height:o.chipEl.offsetHeight};});
   const put=(item,x,y)=>{const p=item.o.chip.position.clone().project(labelCamera);p.x=x/w*2-1;p.y=1-y/h*2;item.o.chip.position.copy(p.unproject(labelCamera));item.o.signMount.copy(item.o.chip.position);};
   if(renderProfile==='phone'&&!following){
     const rows=[['bridge','workshop'],['review','engine'],['airlock'],['archive'],['dock']],lookup=new Map(items.map(x=>[x.o.r.id,x]));
@@ -1302,7 +1952,7 @@ function placeDoorSigns(){
 }
 Object.defineProperty(window,'stationDiagnostics',{value:Object.freeze({snapshot(){
   let visibleMeshes=0;scene.traverseVisible(o=>{if(o.isMesh)visibleMeshes++;});
-  return Object.freeze({profile:renderProfile,ready:profileReady,rooms:ROOMS.length,screens:document.querySelectorAll('.logic-screen').length,calm:document.body.classList.contains('calm'),reduced,motionClock,requested:Object.freeze({...requestedEffects,dof:Q.get('dof')==='1'}),effects:Object.freeze({...effects,shadows:renderer.shadowMap.enabled,bloom:bloom.enabled,dof:Boolean(dof?.enabled),environment:Boolean(scene.environment)}),camera:Object.freeze({type:camera.type,eye:cameraEye.toArray(),target:target.toArray(),zoom,following:profileReady?following:null}),shadow:Object.freeze({size:renderer.shadowMap.enabled?key.shadow.mapSize.x:0,autoUpdate:renderer.shadowMap.autoUpdate,crew:'exact SVG with CSS drop shadow'}),scene:Object.freeze({visibleMeshes,roofGlassPanels:renderProfile==='phone'?0:5,openEnd:renderProfile!=='phone'})});
+  return Object.freeze({profile:renderProfile,ready:profileReady,hydrated:!replayHydrating,choreography:choreography.diagnostics(),rooms:ROOMS.length,screens:document.querySelectorAll('.logic-screen').length,calm:document.body.classList.contains('calm'),reduced,motionClock,requested:Object.freeze({...requestedEffects,dof:Q.get('dof')==='1'}),effects:Object.freeze({...effects,shadows:renderer.shadowMap.enabled,bloom:bloom.enabled,dof:Boolean(dof?.enabled),environment:Boolean(scene.environment)}),camera:Object.freeze({type:camera.type,eye:cameraEye.toArray(),target:target.toArray(),zoom,following:profileReady?following:null}),shadow:Object.freeze({size:renderer.shadowMap.enabled?key.shadow.mapSize.x:0,autoUpdate:renderer.shadowMap.autoUpdate,crew:'exact SVG with CSS drop shadow'}),scene:Object.freeze({visibleMeshes,roofGlassPanels:renderProfile==='phone'?0:5,openEnd:renderProfile!=='phone'})});
 }}),writable:false,configurable:false});
 
 
@@ -1319,14 +1969,13 @@ function frame(t) {
   const dt = paused ? 0 : Math.min(t - lastReal, 1000); lastReal = t;   // a backgrounded tab pauses rAF; its first frame back must not jump the replay past its end (CW15's cause)
   clock += dt * SPEED;
   if (clock > loopEnd) { resetReplay(); loops += 1; }
+  const hydratedFrame=replayHydrating;
   while (cursor < events.length && Date.parse(events[cursor].ts) <= clock) apply(events[cursor++]);
   replayHydrating=false;
 
   settlePane();
   // bubbles fade on their own clock; walks and the camera only move while the deck is shown (calm does no scene work, S8)
   for (const run of runs.values()) {
-    if (!calm && run.obj && run.walk0 !== undefined) { const k = reduced ? 1 : Math.min(1, Math.max(0, (motionClock - run.walk0) / MOTION.travel)); const s = easeOut(k); run.obj.position.lerpVectors(run.from, run.to, s); if (k >= 1) run.walk0 = undefined; }
-    if(run.removeAfter&&motionClock>=run.removeAfter){run.remove();run.removeAfter=0;}
     if (run.bubble && run.bubbleUntil && motionClock > run.bubbleUntil) { run.bubble.classList.remove('show'); run.bubbleUntil = 0; }
   }
   for (const f of Object.values(fixtures)) { if (f.until && motionClock > f.until) { setMode(f.svg, f.mode); f.until = 0; } if (f.bubbleUntil && motionClock > f.bubbleUntil) { f.bubble.classList.remove('show'); f.bubbleUntil = 0; } }
@@ -1341,8 +1990,9 @@ function frame(t) {
     if(dof){dof.enabled=renderProfile!=='phone'&&!reduced&&Boolean(following);dof.uniforms.focus.value=cameraEye.distanceTo(target);}
     document.getElementById('labels').style.setProperty('--z',renderProfile==='phone'?zoom.toFixed(3):(following?'1.45':'1.05'));
   }
-  if (t - (frame.lastWords || 0) > 250) { frame.lastWords = t; renderWords(clock); }
+  if (hydratedFrame || t - (frame.lastWords || 0) > 250) { frame.lastWords = t; renderWords(clock); }
   if (t - (frame.lastMotion || 0) > 1000) { frame.lastMotion = t; if (rmq.matches !== reduced) setMotion(rmq.matches); }
+  choreography.tick();
   stationShell.tick(t,reduced || calm);
   ambientSky.tick(t,reduced || calm,camera);
   if (!calm) { placeDoorSigns();composer.render(); labels.render(scene,labelCamera); keepRoomFocusVisible(); layoutBubbles(motionClock); }

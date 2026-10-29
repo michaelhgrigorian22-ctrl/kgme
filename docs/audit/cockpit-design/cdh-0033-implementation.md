@@ -8,7 +8,7 @@ sources: [CDH-0033, AUDIT-CDH-0033-DIRECTION, AUDIT-CDH-0033-DIRECTION-2]
 tier: 2
 status: final
 handoff: CDH-0033
-period: "2026-10-28"
+period: "2026-10-28/2026-10-29"
 reviewed_sha: 604c63d
 ---
 
@@ -30,17 +30,32 @@ The baseline self-check exposed a historical refusal being replayed as a fresh 1
 
 Optional desktop costs have independent query switches: `fx=0`, `shadows=0`, `materials=0`, `environment=0`, `reflection=0`, `volumes=0`, `fog=0`, `bloom=0` and `drift=0`. The read-only stationDiagnostics snapshot reports requested and effective settings, camera, profile and shadow resolution. No new dependency, texture file or build step was introduced; all served verification uses the existing pinned local Three 0.182.0 package, with external requests blocked.
 
+## B. Inhabit
+
+Live runs enter at the dock, cross the concourse, pass through their bay's doorway and aisle, and reach their workpost. Each walking step lasts 480 ms and covers at most 3 world units; longer straight sections contain repeated steps. Closing runs retrace the route to the dock. A run that closes during arrival turns from its actual position and retraces only the path already reached. Historical runs attach at their posts without replaying an arrival. Calm and reduced motion settle routes and prop transitions; reopening the stage does not replay accumulated travel.
+
+The original builder stands beside its bench, with the existing jackhammer and boots on the floor. Reviewers lean over their lecterns; seated actors use the existing drawing, positioned against the real worktop, which masks the lower body. The guard paces its Airlock post, and Michou turns toward the followed room. No cast artwork, rendered mesh or light was added by B. A CPU sightline check against 54 bounds taken from the existing solid architecture hides characters and their tags/bubbles behind walls. Glass and the open concourse remain transparent to that check.
+
+One written snapshot drives both the original views and the room props: working brightens the Workshop benches, transient lights the Review lecterns amber, refusal pulses the Airlock door, and a sync outcome opens the Archive hinge. Engine remains dark and dashed. Material emission is measured as linear colour luminance multiplied by intensity, not the intensity scalar alone. The phone settles cast at posts and omits the new route, pose and prop animation loop. Its paired sign rows now cap content to the available half-row width, preserving 16 px outer margins and an 8 px gap when later replay states make both signs long; single signs retain the 205 px content cap.
+
+The full B acceptance pass observes 6 late-replay viewport cases, immediate hydration, a 14-step Workshop arrival, an 8-step departure and a sync run's mid-arrival reversal. Its 526 prop observations include 112 refusal frames and an actual Archive hinge movement of 1.05 radians. In the Review-follow case, 5 other-bay characters are correctly hidden behind solid bounds and the followed reviewer remains visible. All 7 original chip facts survive follow and Escape. Sightline and step-length choices each score 2 × 0.2 = 0.4; paired phone clipping is a measured budget repair, preserving the complete text in the accessible name, pane and wall.
+
 ## Measurements and remaining increments
 
-Part A's served acceptance passes. B will add the promenade routes and post poses; C will add rows-only CSS3D wall screens; D will commit the standing station tests. The row remains open. Safari runs after D.
+Parts A and B pass their served acceptance; A is committed as `7274997`. C will add rows-only CSS3D wall screens; D will commit the standing station tests. The row remains open. Safari runs after D.
 
 | Increment | 1440 GPU mean / P95, ms | 400 GPU mean / P95, ms | Paired 9c360af at 400, ms | Evidence |
 | --- | ---: | ---: | ---: | --- |
 | A render | 6.7629 / 10.4348 | 1.6999 / 1.9636 | 2.1138 / 2.4239 | [57 checks](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/A-final-1/manifest.json) |
+| B inhabit | 6.4516 / 9.9430 | 1.7465 / 2.0116 | 2.1063 / 2.4283 | [B observations](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-full-1/manifest.json) |
 
 A has 1,801 GPU samples per case. RAF mean is 16.6660 ms at both sizes; P95 is 16.7000 ms at 1440 and 16.8000 ms at 400. All 16 contrast cases pass across 1,314 measured text nodes, minimum 4.59258:1, with 0 unmeasured painted nodes. Chip overlaps are 0 / 0 / 0 at 400 / 800 / 1440 in both motion preferences, and all boxes fit 215 × 57 px. All 54 focus stops and Enter, Esc, a, c, p, r and 1–7 pass. All 6 calm comparisons differ by 0 pixels and make 0 stage render calls; the 6 reduced-motion deck/follow pairs differ by 0 pixels over 4 seconds. Page errors and external requests are 0; no new request occurs during the 30-second replay samples. Screens are absent in A and become required in C.
 
 A's repository gate passes: 489 tests, 10 agent tests deselected, Ruff and formatting clean, 0 blocking lint findings, 147 advisory and 6 cosmetic. The precision suite now executes the actual station camera using local CDP request interception while preserving its board checks and 3 overlap assertions. [Gate log](../../../logs/scratch/design-review/cdh-0033/part-a-gate.log).
+
+B repeats the 3 × 30-second GPU runs with 1,801 samples each. All 16 contrast cases pass across 1,308 painted text nodes, minimum 4.59258:1, with 0 unmeasured painted nodes. The 54 focus stops pass; all 12 chip cases across 2 replay snapshots, 3 sizes and 2 motion preferences have 0 overlaps and 0 out-of-viewport signs. All 6 calm comparisons and all 6 four-second reduced-motion pairs differ by 0 pixels. Frozen choreography diagnostics also match exactly. Page errors, external requests and requests during the performance observations are 0.
+
+B's repository gate passes: 489 tests, 10 deselected, Ruff and formatting clean, 0 blocking lint findings, 147 advisory and 6 cosmetic. [Gate log](../../../logs/scratch/design-review/cdh-0033/part-b-gate.log).
 
 GPU timings use Chromium on Metal, DPR 1, 30 seconds at replay ×2, with disjoint timer queries around the complete WebGL composer. They exclude CSS composition; RAF timing is recorded separately. Each phone comparison measures `9c360af` immediately before the candidate in the same isolated browser. There is no tolerance added to the phone comparison. Contrast uses the established composited glyph measurement, at DPR 2, with every unmeasured painted element treated as a failure.
 
@@ -67,3 +82,5 @@ These A captures use the final measured source. Calm pairs have identical file h
 | 400 deck after | 644370885c533826a36f1be9c43bdd1c6a892b291e7abea301bfc81eac54178e |
 | 1440 calm, both | 9549ab002052c7c34d5f02d4d703a570ee563a83d994751ee05d162577a67059 |
 | 400 calm, both | 4766571b0fe74e2a9bc15f16d5b186629621df06cdd70124e6ff711ad0eeaa19 |
+
+B source SHA-256 is 1cafd3a4e278a53f87ae262239a99babd72572599a80bbe37df5b4b13a2aef97. Its [1440 deck](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-full-1/candidate/1440-deck.png) hashes to c0e1085c2eca6dad4affbcad0763defeb7a6b4e7cb63d27832acbb7367987afc; its [400 deck](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-full-1/candidate/400-deck.png) hashes to 7a1ca291e7fd9a488fa7a8f92222b825e61d41f2efe1462c30f29b558b074c0a. The [27 room captures](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-visual-2/manifest.json) retain all followed views and their hashes.
