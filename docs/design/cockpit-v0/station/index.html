@@ -56,7 +56,7 @@ button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline-color:var(
 .chip-room:hover,.chip-room.on{border-color:var(--cyan)}
 .chip-room .name{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--text)}
 .chip-room .name b{color:var(--cyan);font-weight:500;margin-right:8px}
-.chip-room .state{font-size:11px;color:var(--dim)}
+.chip-room .state{font-size:11px;color:var(--dim);max-width:205px;overflow:hidden;text-overflow:ellipsis}
 .chip-room.s-block .state,.chip-room.s-block .name{color:var(--magenta)}
 .chip-room.s-amber .state{color:var(--amber)}
 .chip-room.s-live .state{color:var(--text)}
@@ -183,6 +183,7 @@ body.calm .chibi{visibility:hidden}
 @keyframes chibi-halo{from{transform:translateY(0)}to{transform:translateY(-3px)}}
 
 .chibi.portrait{overflow:hidden}
+html[data-render-profile] .chip-room{transform:none}
 </style>
 
 <div id="stage"><canvas id="gl" aria-hidden="true"></canvas></div><div id="labels"></div>
@@ -253,6 +254,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 
 // Start focus feedback on the input clock, without a pending-animation frame.
 addEventListener('focusin', ({ target: el }) => {
@@ -262,7 +264,7 @@ addEventListener('focusin', ({ target: el }) => {
 });
 
 // ---------------------------------------------------------------- the ship: rooms are KGME places
-const ROOMS = [
+const PHONE_ROOMS = [
   { id: 'bridge',   n: 1, name: 'Bridge',         x: 4,  z: -2.5, w: 5, d: 5,   seats: [[6.6, 0]],                        note: 'Michou' },
   { id: 'workshop', n: 2, name: 'Workshop',       x: -5, z: -5,   w: 5, d: 4,   seats: [[-3.8, -3.9], [-1.4, -3.9], [-3.8, -1.9], [-1.4, -1.9]], note: 'claude-code.*' },
   { id: 'review',   n: 3, name: 'Review chamber', x: -5, z: 1,    w: 5, d: 4,   seats: [[-3.6, 2.2], [-1.6, 2.2], [-2.6, 4.2]], note: 'kgme.review · arbiter.*' },
@@ -271,7 +273,17 @@ const ROOMS = [
   { id: 'dock',     n: 6, name: 'Dock',           x: 0,  z: -5,   w: 4, d: 4,   seats: [[1, -3.9], [3, -3.9], [1, -1.9], [3, -1.9]], note: 'shells · default' },
   { id: 'engine',   n: 7, name: 'Engine room',    x: -8, z: -2,   w: 3, d: 4,   seats: [[-6.5, 0]],                       note: 'router · ollama · phase 2', phase2: true }
 ];
-const DOCK_GATE = [2, -6.2];           // where a new run walks in from
+const DESKTOP_ROOMS = [
+  {id:'bridge',n:1,name:'Bridge',x:-3,z:-13,w:6,d:9,seats:[[0,-8.6]],note:'Michou'},
+  {id:'workshop',n:2,name:'Workshop',x:-10.4,z:-11,w:7.5,d:8,seats:[[-8.3,-6.6],[-4.8,-6.6],[-8.3,-8.8],[-4.8,-8.8]],note:'claude-code.*'},
+  {id:'review',n:3,name:'Review chamber',x:2.9,z:-11,w:7.5,d:8,seats:[[4.7,-6.6],[8.2,-6.6],[6.4,-8.8]],note:'kgme.review · arbiter.*'},
+  {id:'airlock',n:4,name:'Airlock',x:15.9,z:-11,w:4,d:8,seats:[[17.8,-6.5]],note:'kgme.guard'},
+  {id:'archive',n:5,name:'Archive',x:-16,z:-11,w:5.2,d:8,seats:[[-14.8,-6.5],[-12,-6.5],[-13.4,-8.8]],note:'kgme.*'},
+  {id:'dock',n:6,name:'Dock',x:10.8,z:-11,w:5.2,d:8,seats:[[12,-6.5],[14.8,-6.5],[12,-8.8],[14.8,-8.8]],note:'shells · default'},
+  {id:'engine',n:7,name:'Engine room',x:-20,z:-11,w:3.8,d:8,seats:[[-18.1,-6.5]],note:'router · ollama · phase 2',phase2:true}
+];
+let ROOMS = innerWidth<=720?PHONE_ROOMS:DESKTOP_ROOMS;
+let DOCK_GATE = innerWidth<=720?[2,-6.2]:[13.4,5];
 const SPRITES = [                       // kgme.toml [sprites], in order; first match wins
   ['claude-code.', 'builder', 'workshop'], ['kgme.review', 'reviewer', 'review'], ['arbiter.', 'arbiter', 'review'],
   ['kgme.guard', 'guard', 'airlock'], ['kgme.', 'scribe', 'archive'], ['michou', 'michou', 'bridge']
@@ -316,11 +328,23 @@ function setMode(svg, mode) {
 // ---------------------------------------------------------------- the ledger: replay, then runs
 const T0 = Date.parse('2026-10-08T19:40:00-07:00');
 const Q = new URLSearchParams(location.search);   // test affordances, read-only: ?speed=N (replay rate, default 20) and ?at=HH:MM:SS (start the replay there)
+// CDH-0033 A: optional desktop render costs, independently removable for a budget failure.
+// Phone always uses its small original room layout and original post path.
+const requestedEffects=Object.freeze(Object.fromEntries(['shadows','materials','environment','reflection','volumes','fog','bloom','drift'].map(name=>[name,Q.get('fx')!=='0'&&Q.get(name)!=='0'])));
+function profileFor(width){return width<=720?'phone':width<1100?'compact':'desktop';}
+let renderProfile=profileFor(innerWidth);
+let effects={};
+function resolveEffects(){for(const name of Object.keys(requestedEffects))effects[name]=renderProfile!=='phone'&&requestedEffects[name];effects.dof=false;}
+resolveEffects();
+// DoF remains opt-in at ?dof=1: the 30 s follow probe measured 12.28 ms P95
+// against a 12.0 ms budget. It has no deck, phone or reduced-motion pass.
+let motionClock=performance.now(),motionLast=motionClock;
 const SPEED = Math.max(1, Math.min(60, +Q.get('speed') || 20)), LOOP_TAIL = 4 * 60 * 1000, QUIET_FLOOR = 3 * 60 * 1000;
 const START = /^\d\d:\d\d:\d\d$/.test(Q.get('at') || '') ? Date.parse('2026-10-08T' + Q.get('at') + '-07:00') : T0;
 let events = [], cursor = 0, clock = START, lastReal = performance.now(), lastTs = T0, loopEnd = T0 + 20 * 60 * 1000, loops = 1;
 const runs = new Map(), roomBubbles = new Map();
 let bubbleOrder = 0;
+let replayHydrating=true;
 function fmtClock(ms) { const d = new Date(ms); return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'America/Los_Angeles' }).format(d); }
 function elapsed(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}m` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; }
 function spriteFor(actor) { for (const [prefix, a, room] of SPRITES) if (actor.startsWith(prefix)) return [a, room]; return DEFAULT_SPRITE; }
@@ -358,190 +382,312 @@ function runClosed(run) {
 }
 function chipFor(e) { if (e.status === 'refused') return ['refused', 'c-block']; if (e.class === 'blocking') return ['blocking', 'c-block']; if (e.class === 'transient' || e.class === 'advisory') return [e.class, 'c-amber']; if (e.kind === 'outcome' && e.status === 'ok') return ['ok', 'c-ok']; if (e.kind === 'intent') return ['—', 'c-none']; if (e.kind === 'approval') return ['approval', 'c-ok']; return ['—', 'c-none']; }
 
-// ---------------------------------------------------------------- the deck
-const stage = document.getElementById('stage');
-const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-const labels = new CSS2DRenderer({ element: document.getElementById('labels') });
-const scene = new THREE.Scene(); scene.background = new THREE.Color('#0a0c10');
-const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
-const CAM = new THREE.Vector3(14, 11.5, 14);
-const HOME = new THREE.Vector3(-0.8, -.3, -1.4);   // Frame the orbital hull between the HUD bands while keeping the seven room anchors.
-let target = HOME.clone(), zoom = 1, wantZoom = 1, wantTarget = target.clone();
-// CDH-0031: the CSS ease-out curve, solved by its x coordinate, and finite travel.
-const MOTION = { response: 120, state: 240, travel: 480, easing: 'cubic-bezier(0,0,.2,1)' };
-function easeOut(progress) {
-  if (progress <= 0) return 0; if (progress >= 1) return 1;
-  let lo = 0, hi = 1;
-  for (let i = 0; i < 24; i++) { const t = (lo + hi) / 2; if (.6 * t * t + .4 * t * t * t < progress) lo = t; else hi = t; }
-  const t = (lo + hi) / 2; return t * t * (3 - 2 * t);
-}
-let cameraMotion = null;
-function settleCamera(t) {
-  if (!cameraMotion) return;
-  const p = reduced ? 1 : Math.min(1, Math.max(0, (t - cameraMotion.start) / MOTION.travel));
-  const e = easeOut(p); target.lerpVectors(cameraMotion.from, cameraMotion.to, e);
-  zoom = cameraMotion.zoomFrom + (cameraMotion.zoomTo - cameraMotion.zoomFrom) * e;
-  if (p === 1) { target.copy(cameraMotion.to); zoom = cameraMotion.zoomTo; cameraMotion = null; }
-}
-function travelCamera(t = performance.now()) {
-  settleCamera(t);
-  cameraMotion = { start: t, from: target.clone(), to: wantTarget.clone(), zoomFrom: zoom, zoomTo: wantZoom };
-  if (reduced) settleCamera(t);
-}
-camera.position.copy(target).add(CAM); camera.lookAt(target);
+// ---------------------------------------------------------------- the inhabited deck, with a small phone set
+const stage=document.getElementById('stage');
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('gl'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
+const labels=new CSS2DRenderer({element:document.getElementById('labels')});
+const scene=new THREE.Scene();scene.background=new THREE.Color('#0a0c10');
+const perspectiveCamera=new THREE.PerspectiveCamera(66,innerWidth/innerHeight,.1,1400);
+const phoneCamera=new THREE.OrthographicCamera(-1,1,1,-1,.1,200);
+let camera=renderProfile==='phone'?phoneCamera:perspectiveCamera;
+let labelCamera=camera.clone();
+const CAM=new THREE.Vector3(14,11.5,14);
+const HOME=new THREE.Vector3(),HOME_EYE=new THREE.Vector3();
+function setHome(){if(renderProfile==='phone'){HOME.set(-.8,-.3,-1.4);HOME_EYE.copy(HOME).add(CAM);}else{HOME.set(0,3.5,-6);HOME_EYE.set(0,3.2,renderProfile==='compact'?25.5:18);}}
+setHome();
+let cameraEye=HOME_EYE.clone(),wantEye=HOME_EYE.clone();
+let target=HOME.clone(),wantTarget=HOME.clone(),zoom=1,wantZoom=1;
+const MOTION={response:120,state:240,travel:480,easing:'cubic-bezier(0,0,.2,1)'};
+function easeOut(progress){if(progress<=0)return 0;if(progress>=1)return 1;let lo=0,hi=1;for(let i=0;i<24;i++){const t=(lo+hi)/2;if(.6*t*t+.4*t*t*t<progress)lo=t;else hi=t;}const t=(lo+hi)/2;return t*t*(3-2*t);}
+let cameraMotion=null;
+function settleCamera(t){if(!cameraMotion)return;const p=reduced?1:Math.min(1,Math.max(0,(t-cameraMotion.start)/MOTION.travel)),e=easeOut(p);target.lerpVectors(cameraMotion.from,cameraMotion.to,e);cameraEye.lerpVectors(cameraMotion.eyeFrom,cameraMotion.eyeTo,e);zoom=cameraMotion.zoomFrom+(cameraMotion.zoomTo-cameraMotion.zoomFrom)*e;if(p===1){target.copy(cameraMotion.to);cameraEye.copy(cameraMotion.eyeTo);zoom=cameraMotion.zoomTo;cameraMotion=null;}}
+function travelCamera(t=performance.now()){settleCamera(t);cameraMotion={start:t,from:target.clone(),to:wantTarget.clone(),eyeFrom:cameraEye.clone(),eyeTo:wantEye.clone(),zoomFrom:zoom,zoomTo:wantZoom};if(reduced)settleCamera(t);}
+camera.position.copy(cameraEye);camera.lookAt(target);camera.updateMatrixWorld();labelCamera.copy(camera);
 
-const matFloor = new THREE.MeshStandardMaterial({ color: '#161d26', roughness: .9, metalness: .05 });
-const matHull = new THREE.MeshStandardMaterial({ color: '#0d1117', roughness: .95 });
-const matWall = new THREE.MeshStandardMaterial({ color: '#141b22', roughness: .9 });
+// Analytic PBR maps: brushed micrograin, joints and worn edges vary roughness and
+// metalness inside the standard lighting shader. No downloaded texture exists.
+function stationSurface(original, finish, glass = false) {
+  const material = new THREE.MeshStandardMaterial(requestedEffects.materials ? { ...original, ...finish } : original);
+  material.envMapIntensity = glass ? .85 : .65;
+  if (!requestedEffects.materials && !requestedEffects.fog) return material;
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
+      varying vec3 stationPoint; varying vec2 stationUV;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      stationUV=uv; vec4 stationPosition=vec4(position,1.0);
+      #ifdef USE_INSTANCING
+        stationPosition=instanceMatrix*stationPosition;
+      #endif
+      stationPoint=(modelMatrix*stationPosition).xyz;`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 stationPoint; varying vec2 stationUV;
+      float stationHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}`);
+    if (requestedEffects.materials) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 plate=fract(stationUV*vec2(${glass ? '144.0,3.0' : '6.0,4.0'}));
+        float edge=min(min(plate.x,1.0-plate.x),min(plate.y,1.0-plate.y));
+        float grain=stationHash(floor(stationPoint.xz*340.0));
+        float wear=(1.0-smoothstep(.006,.028,edge))*(.35+.65*grain);
+        float brush=.5+.5*sin(stationPoint.x*420.0+stationPoint.z*13.0);
+        diffuseColor.rgb*=.88+.12*grain;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.40,.44,.43),wear*.17);
+        ${glass ? `float window=step(.17,plate.x)*(1.0-step(.83,plate.x))*step(.26,plate.y)*(1.0-step(.76,plate.y));
+        float column=floor(stationUV.x*144.0);
+        vec3 glassInk=mix(vec3(.022,.11,.15),vec3(.06,.22,.25),step(.5,fract(column/11.0)));
+        glassInk=mix(glassInk,vec3(.19,.045,.10),step(.91,fract(column*.17)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,glassInk,window);
+        totalEmissiveRadiance+=glassInk*window*.30;` : ''}`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor=clamp(roughnessFactor+(grain-.5)*.09+(brush-.5)*.035-wear*.11,.14,.95);
+        ${glass ? 'roughnessFactor=mix(roughnessFactor,.19,window);' : ''}`)
+        .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        metalnessFactor=clamp(metalnessFactor+(grain-.5)*.055+wear*.12,.0,.95);
+        ${glass ? 'metalnessFactor=mix(metalnessFactor,.72,window);' : ''}`);
+    }
+    if (requestedEffects.fog) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      // Local, very thin haze at the edge of the hull, never across the etched sky.
+      float edgeMist=smoothstep(9.0,22.0,length(stationPoint.xz*vec2(.50,.75)))*.075;
+      edgeMist+=smoothstep(.0,5.5,-stationPoint.y)*.035;
+      outgoingLight=mix(outgoingLight,vec3(.045,.085,.105),edgeMist);
+      #include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'cdh-0033-surface-' + glass + '-' + requestedEffects.materials + '-' + requestedEffects.fog;
+  return material;
+}
+const matFloor = stationSurface({ color: '#161d26', roughness: .9, metalness: .05 }, { color: '#283942', roughness: .42, metalness: .58 });
+const matHull = stationSurface({ color: '#0d1117', roughness: .95 }, { color: '#27353b', roughness: .50, metalness: .64 });
+const matWall = stationSurface({ color: '#141b22', roughness: .9 }, { color: '#30414a', roughness: .42, metalness: .66 });
 const lineCyan = new THREE.LineBasicMaterial({ color: '#39d0ff', transparent: true, opacity: .85 });
 const lineDim = new THREE.LineBasicMaterial({ color: '#1e2a33' });
 const lineDash = new THREE.LineDashedMaterial({ color: '#3a4650', dashSize: .25, gapSize: .18 });
 const hullLines = [];
 
-function box(w, h, d, x, y, z, mat, lines) {
-  const g = new THREE.BoxGeometry(w, h, d); const m = new THREE.Mesh(g, mat); m.position.set(x, y, z); scene.add(m);
-  if (lines) { const l = new THREE.LineSegments(new THREE.EdgesGeometry(g), lines); l.position.copy(m.position); if (lines === lineDash) l.computeLineDistances(); scene.add(l); if (lines === lineCyan) hullLines.push(l); }
+function cloneSurface(material){const copy=material.clone();copy.onBeforeCompile=material.onBeforeCompile;copy.customProgramCacheKey=material.customProgramCacheKey;return copy;}
+// Static room and concourse geometry is merged by material. Named B props retain
+// their own meshes and material instances, so state never tints neighbouring rooms.
+function mergeStaticMeshes(group,meshes){
+  group.updateMatrixWorld(true);const batches=new Map();
+  for(const mesh of meshes){if(mesh.userData.dynamic)continue;const mat=mesh.material,key=mat.uuid+'|'+mesh.castShadow;let batch=batches.get(key);if(!batch){batch={mat,cast:mesh.castShadow,items:[]};batches.set(key,batch);}const geometry=mesh.geometry.index?mesh.geometry.toNonIndexed():mesh.geometry.clone();geometry.applyMatrix4(mesh.matrixWorld);batch.items.push(geometry);mesh.removeFromParent();mesh.geometry.dispose();}
+  for(const {mat,cast,items}of batches.values()){
+    const count=items.reduce((n,g)=>n+g.attributes.position.count,0),geometry=new THREE.BufferGeometry();
+    for(const [name,size]of [['position',3],['normal',3],['uv',2]]){const data=new Float32Array(count*size);let offset=0;for(const g of items){if(g.attributes[name])data.set(g.attributes[name].array,offset);offset+=g.attributes.position.count*size;}geometry.setAttribute(name,new THREE.BufferAttribute(data,size));}
+    const mesh=new THREE.Mesh(geometry,mat);mesh.name='static-'+mat.type;mesh.castShadow=cast;mesh.receiveShadow=true;group.add(mesh);for(const g of items)g.dispose();
+  }
+}
+
+
+function buildInterior(){
+const interiorGroup=new THREE.Group();interiorGroup.name='inhabited-concourse';scene.add(interiorGroup);const interiorRooms={};const staticMeshes=[];
+const matIvory=stationSurface({color:'#8b9d9e',roughness:.62,metalness:.34},{color:'#8b9d9e',roughness:.48,metalness:.4});
+const matCopper=stationSurface({color:'#916546',roughness:.38,metalness:.7},{color:'#b5885d',roughness:.36,metalness:.72});
+const matInset=new THREE.MeshStandardMaterial({color:'#10232c',roughness:.65,metalness:.35});
+const matLamp=new THREE.MeshBasicMaterial({color:new THREE.Color('#9bd5e2').multiplyScalar(.68)});
+const matWarmLamp=new THREE.MeshBasicMaterial({color:new THREE.Color('#f0d7b0').multiplyScalar(.72)});
+const matGlass=new THREE.MeshPhysicalMaterial({color:'#65a0b4',roughness:.12,metalness:.15,transparent:true,opacity:.10,depthWrite:false,side:THREE.DoubleSide});
+function box(w,h,d,x,y,z,mat,lines){
+  const g=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(g,mat);m.position.set(x,y,z);m.castShadow=!mat.transparent;m.receiveShadow=true;interiorGroup.add(m);staticMeshes.push(m);
+  if(lines){const l=new THREE.LineSegments(new THREE.EdgesGeometry(g),lines);l.position.copy(m.position);if(lines===lineDash)l.computeLineDistances();interiorGroup.add(l);if(lines===lineCyan)hullLines.push(l);}
   return m;
 }
-// The operational island sits inside an open promenade, with space between tiers.
-const hullShape=new THREE.Shape();
-for(let i=0;i<=96;i++){const a=i/96*Math.PI*2,c=Math.cos(a),s=Math.sin(a),x=10*Math.sign(c)*Math.abs(c)**(2/2.7),z=6.1*Math.sign(s)*Math.abs(s)**(2/2.7);if(i===0)hullShape.moveTo(x,z);else hullShape.lineTo(x,z);}
-const hullGeo=new THREE.ExtrudeGeometry(hullShape,{depth:.26,bevelEnabled:false,curveSegments:96});hullGeo.rotateX(Math.PI/2);
-const hull=new THREE.Mesh(hullGeo,matHull);hull.position.y=-.25;scene.add(hull);
-// Michou's casino reference: an open rotunda above stacked habitat rings and a
-// mechanical spindle. Only the shared hull trim carries state; ornament has no facts.
-function createStationShell() {
-  const group=new THREE.Group();group.name='orbital-rotunda';
-  const metal=new THREE.MeshStandardMaterial({color:'#53636b',metalness:.38,roughness:.48});
-  const dark=new THREE.MeshStandardMaterial({color:'#101b24',metalness:.55,roughness:.6});
-  const bronze=new THREE.MeshStandardMaterial({color:'#ad865c',metalness:.35,roughness:.52});
-  const pearl=new THREE.MeshBasicMaterial({color:'#6e9da9'});
-  const blue=new THREE.MeshBasicMaterial({color:'#247994'});
-  const rose=new THREE.MeshBasicMaterial({color:'#86546e'});
-  const seams=[],batches=new Map(),rotors=[];
-  const add=(geometry,material,parent=group)=>{const mesh=new THREE.Mesh(geometry,material);parent.add(mesh);return mesh;};
-  // Static mechanical details share one draw per material, even on the phone.
-  function detail(geometry,material,position,scale=[1,1,1],rotation=[0,0,0]) {
-    const g=geometry.index?geometry.toNonIndexed():geometry.clone(),matrix=new THREE.Matrix4().compose(new THREE.Vector3(...position),new THREE.Quaternion().setFromEuler(new THREE.Euler(...rotation)),new THREE.Vector3(...scale));
-    g.applyMatrix4(matrix);if(!batches.has(material))batches.set(material,[]);batches.get(material).push(g);geometry.dispose();
-  }
-  const block=(mat,pos,size,rotation)=>detail(new THREE.BoxGeometry(1,1,1),mat,pos,size,rotation);
-  const spoke=(mat,r,y,a,length,height,width)=>{const c=Math.cos(a),s=Math.sin(a)*.68;block(mat,[r*c,y,r*s],[length*Math.hypot(c,s),height,width],[0,-Math.atan2(s,c),0]);};
-  const pipe=(mat,r1,r2,h,pos)=>detail(new THREE.CylinderGeometry(r1,r2,h,32),mat,pos);
-  function torus(radius,tube,y,material,parent=group) {
-    const m=add(new THREE.TorusGeometry(radius,tube,6,128),material,parent);m.rotation.x=Math.PI/2;m.position.y=y;return m;
-  }
-  function trim(radius,y,parent) {
-    const vertices=[];for(let i=0;i<128;i++){const a=i/128*Math.PI*2;vertices.push(radius*Math.cos(a),y,radius*Math.sin(a));}
-    const line=new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(vertices,3)),lineCyan);parent.add(line);hullLines.push(line);seams.push(line);
-  }
-  const facade=new THREE.ShaderMaterial({
-    vertexShader:`varying vec2 vUv;varying vec3 vNormal;void main(){vUv=uv;vNormal=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-    fragmentShader:`varying vec2 vUv;varying vec3 vNormal;
-      void main(){float column=floor(vUv.x*144.0),x=fract(vUv.x*144.0),y=fract(vUv.y*3.0);
-        float window=step(.17,x)*(1.0-step(.83,x))*step(.26,y)*(1.0-step(.76,y));
-        float service=step(.5,fract(column/11.0));
-        vec3 glass=mix(vec3(.018,.13,.18),vec3(.12,.26,.29),service);
-        glass=mix(glass,vec3(.24,.08,.16),step(.91,fract(column*.17)));
-        float light=.26+.74*max(0.0,dot(normalize(vNormal),normalize(vec3(-.6,.8,.7))));
-        vec3 body=vec3(.045,.065,.075)*light;
-        gl_FragColor=vec4(mix(body,glass,window),1.0);}`
-  });
-  function ring(radius,y,height,speed) {
-    const frame=new THREE.Group();frame.scale.z=.68;group.add(frame);
-    const drum=add(new THREE.CylinderGeometry(radius,radius,height,144,1,true),facade,frame);drum.position.y=y;
-    for(const d of [-1,1]){torus(radius,.075,y+d*height/2,metal,frame);torus(radius+.015,.022,y+d*height*.29,pearl,frame);}
-    trim(radius+.04,y,frame);
-    // The windows and service saddles rotate inside a fixed elliptical bearing.
-    const rotor=new THREE.Group();frame.add(rotor);rotor.add(drum);rotors.push({node:rotor,rate:speed});
-    const saddles=new THREE.InstancedMesh(new THREE.BoxGeometry(.24,height+.16,.24),metal,36);
-    const lamps=new THREE.InstancedMesh(new THREE.BoxGeometry(.10,.055,.26),blue,36);
-    const matrix=new THREE.Matrix4(),q=new THREE.Quaternion();
-    for(let i=0;i<36;i++){const a=i/36*Math.PI*2;q.setFromAxisAngle(new THREE.Vector3(0,1,0),-a);matrix.compose(new THREE.Vector3(radius*Math.cos(a),y,radius*Math.sin(a)),q,new THREE.Vector3(1,1,1));saddles.setMatrixAt(i,matrix);matrix.setPosition(radius*Math.cos(a),y+height*.35,radius*Math.sin(a));lamps.setMatrixAt(i,matrix);}
-    rotor.add(saddles,lamps);return frame;
-  }
-  ring(11.15,-.60,.50,.006);
-  ring(11.25,-1.30,.38,-.004);
-  ring(7.55,-2.35,.58,.008);
-  const promenade=add(new THREE.RingGeometry(10.6,11.15,144),metal);promenade.rotation.x=-Math.PI/2;promenade.scale.y=.68;promenade.position.y=-.32;
-  for(let i=0;i<8;i++)spoke(metal,9.6,-.29,i*Math.PI/4,2.8,.12,.5);
-  // Structural radial spokes and a stepped bowl read as a real lower hull.
-  pipe(dark,6.8,4.2,1.35,[0,-1.65,0]);
-  for(let i=0;i<16;i++){
-    const a=i*Math.PI/8,c=Math.cos(a),s=Math.sin(a);
-    spoke(metal,8.4,-1.45,a,5.4,.16,.20);
-    block(bronze,[10.95*c,-1.26,10.95*s*.68],[.20,.68,.20]);
-  }
-  const belly=new THREE.Group();belly.scale.z=.68;group.add(belly);
-  for(const [r,y]of [[6.5,-2.55],[5.7,-2.9],[4.6,-3.2]]){torus(r,.08,y,metal,belly);torus(r,.025,y+.12,blue,belly);}
-  // Lower spine tilts toward the viewer's lower-left, echoing the reference mast.
-  const spine=new THREE.Group();spine.name='lower-spindle';spine.position.set(-3.1,-2.65,3.1);spine.rotation.z=-.50;spine.rotation.x=-.50;group.add(spine);
-  const shaft=add(new THREE.CylinderGeometry(.52,.28,4.6,24),bronze,spine);shaft.position.y=-2.25;
-  for(let i=0;i<13;i++)torus(.55-i*.012,.035,-.35-i*.28,i%3===0?metal:bronze,spine);
-  for(const [y,r,h]of [[-.55,1.22,.65],[-1.05,.9,.22],[-3.9,.65,.45],[-4.35,.44,.28]]){
-    const collar=add(new THREE.CylinderGeometry(r,r*.85,h,12),dark,spine);collar.position.y=y;
-    torus(r,.04,y+h*.35,pearl,spine);torus(r,.045,y-h*.35,blue,spine);
-  }
-  const beacon=add(new THREE.OctahedronGeometry(.13),pearl,spine);beacon.position.y=-4.85;
-  // A rear tower leaves the occupied deck open; paired solar wings form the crown.
-  const mast=[-5.4,.5,-4.6];
-  pipe(metal,.48,1.05,1.4,mast);pipe(bronze,.15,.28,1.8,[-5.4,2.1,-4.6]);
-  for(let i=0;i<7;i++){pipe(i%2?bronze:metal,.65-i*.065,.65-i*.065,.09,[-5.4,.75+i*.21,-4.6]);}
-  detail(new THREE.OctahedronGeometry(.11),pearl,[-5.4,3.1,-4.6]);
-  // Each wing has inset copper cells and fine structural ribs, all batched.
-  for(const side of [-1,1])for(let row=0;row<4;row++){
-    const length=3.1+row*.45,x=mast[0]+side*(1.0+length/2),z=mast[2]+(row-1.5)*.63,y=1.8+row*.10;
-    block(dark,[x,y,z],[length,.065,.47]);block(bronze,[x,y+.04,z],[length-.08,.025,.40]);
-    for(let cell=0;cell<12;cell++)block(metal,[x-length/2+(cell+.5)*length/12,y+.065,z],[.018,.025,.43]);
-    for(const edge of [-1,1])block(metal,[x,y+.065,z+edge*.235],[length,.028,.025]);
-  }
-  // Promenade paving and docking bays sit outside the operational rooms.
-  for(let i=0;i<56;i++){
-    const a=i/56*Math.PI*2,c=Math.cos(a),s=Math.sin(a);
-    block(i%7===0?pearl:blue,[10.85*c,-.29,7.38*s],[.32,.025,.055],[0,-a,0]);
-  }
-  for(const [x,z,a]of [[9.2,0,0],[-8.5,0,Math.PI],[2,-6.35,Math.PI/2]]){
-    block(metal,[x,-.12,z],[1.1,.35,1.0],[0,a,0]);block(dark,[x,.07,z],[.85,.05,.78],[0,a,0]);block(rose,[x,.10,z],[.70,.025,.08],[0,a,0]);
-  }
-  for(const [material,geometries]of batches){
-    const count=geometries.reduce((n,g)=>n+g.attributes.position.count,0),merged=new THREE.BufferGeometry();
-    for(const [name,size]of [['position',3],['normal',3],['uv',2]]){const data=new Float32Array(count*size);let offset=0;for(const g of geometries){data.set(g.attributes[name].array,offset);offset+=g.attributes[name].array.length;}merged.setAttribute(name,new THREE.BufferAttribute(data,size));}
-    add(merged,material);for(const g of geometries)g.dispose();
-  }
-  let seconds=0,lastTime=null;
-  return {group,seams,rotors,tick(milliseconds,still){if(lastTime!==null&&!still)seconds+=Math.min(milliseconds-lastTime,1000)/1000;lastTime=milliseconds;for(const rotor of rotors)rotor.node.rotation.y=seconds*rotor.rate;}};
+function dynamicBox(...args){const m=box(...args);m.userData.dynamic=true;m.material=cloneSurface(m.material);return m;}
+function beam(a,b,width,material){const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),m=box(width,width,start.distanceTo(end),...(start.clone().add(end).multiplyScalar(.5).toArray()),material);m.lookAt(end);return m;}
+function floorMark(x,z,w,d,material=matLamp){return box(w,.012,d,x,.083,z,material);}
+// A full-height ship interior: long concourse, seven inhabited bays, roof ribs,
+// pressure walls and glazed observation openings. Nothing is a floating tray.
+box(41,.24,29,0,-.12,1.5,matFloor);
+box(4.4,.035,27,0,.03,1.4,matInset);
+for(let z=-12;z<15;z+=1.6){floorMark(-2.25,z,.055,.9);floorMark(2.25,z,.055,.9);floorMark(0,z,.10,.35,matWarmLamp);}
+for(let x=-19.5;x<21;x+=1.5)box(.018,.018,28,x,.065,1.5,matInset);
+for(let z=-12;z<16;z+=1.5)box(40,.018,.018,0,.067,z,matInset);
+// Heavy pressure ribs frame the camera; transparent crown panes keep the sky.
+const profile=[[-20,5.6],[-13,9.1],[-5,10.8],[5,10.8],[13,9.1],[20,5.6]];
+for(const z of [-12,-3,6,14]){
+  for(let i=0;i<profile.length-1;i++){const a=profile[i],b=profile[i+1];beam([a[0],a[1],z],[b[0],b[1],z],.32,matIvory);beam([a[0],a[1]-.23,z-.12],[b[0],b[1]-.23,z-.12],.055,matWarmLamp);}
+  for(const side of [-1,1]){box(.42,5.8,.6,side*20,2.9,z,matIvory);box(.08,4.5,.64,side*19.75,3,z,matCopper);}
 }
-const stationShell=createStationShell();scene.add(stationShell.group);
-// End station shell.
+for(let i=0;i<profile.length-1;i++){
+  const a=profile[i],b=profile[i+1],p=[a[0],a[1],-12,b[0],b[1],-12,b[0],b[1],14,a[0],a[1],14],g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex([0,1,2,0,2,3]);g.computeVertexNormals();
+  const m=new THREE.Mesh(g,matGlass);m.material.side=THREE.DoubleSide;m.receiveShadow=true;interiorGroup.add(m);
+}
+// The two flank walls have real windows, sill and overhead service trunks.
+for(const side of [-1,1]){
+  box(.28,1.15,28,side*20.35,.58,1.4,matWall);
+  box(.35,1.1,28,side*20.35,5.45,1.4,matWall);
+  for(const z of [-8,-1,6,13]){box(.34,3.9,.20,side*20.3,3,z,matIvory);box(.018,3.5,6.7,side*20.3,3.0,z-3.5,matGlass);}
+  for(const y of [5.3,5.65])beam([side*19.8,y,-12],[side*19.8,y,14],.12,matCopper);
+}
+function anchor(el,decorative){const w=document.createElement('div');if(decorative)w.setAttribute('aria-hidden','true');w.appendChild(el);return w;}
 
-function anchor(el, decorative) { const w = document.createElement('div'); if (decorative) w.setAttribute('aria-hidden', 'true'); w.appendChild(el); return w; }
-const roomObjs = {};
-for (const r of ROOMS) {
-  const cx = r.x + r.w / 2, cz = r.z + r.d / 2, lines = r.phase2 ? lineDash : lineCyan;
-  const floor = box(r.w - .12, .08, r.d - .12, cx, .04, cz, r.phase2 ? matHull : matFloor, lines);
-  // low walls, with a door gap on the corridor side
-  const H = .55, T = .08;
-  box(r.w, H, T, cx, H / 2, r.z, matWall, lines); box(r.w, H, T, cx, H / 2, r.z + r.d, matWall, lines);
-  box(T, H, r.d, r.x, H / 2, cz, matWall, lines); box(T, H, r.d, r.x + r.w, H / 2, cz, matWall, lines);
-  const light = new THREE.PointLight('#39d0ff', 0, 7, 2); light.position.set(cx, 1.6, cz); scene.add(light);
-  // furniture: desks per seat, a bench in review, a vault in the archive, a door in the airlock, a reactor in the engine room
-  for (const [sx, sz] of r.seats) if (r.id !== 'airlock' && r.id !== 'engine') box(.9, .42, .5, sx, .25, sz + .55, matWall, lineDim);
-  if (r.id === 'archive') { box(1.3, .9, .5, cx, .5, r.z + .35, matWall, lineCyan); }
-  if (r.id === 'airlock') { box(.12, 1.1, 1.6, r.x + r.w - .06, .55, cz, matWall, lineCyan); }
-  if (r.id === 'engine') { const core = box(1, 1.2, 1, cx, .6, cz, matHull, lineDash); core.rotation.y = Math.PI / 4; }
-  if (r.id === 'bridge') { box(2.2, .5, .25, r.x + r.w - .6, .3, cz, matWall, lineCyan); }
-  // chip
-  const el = document.createElement('button'); el.type = 'button'; el.className = 'chip-room' + (r.phase2 ? ' phase2' : '');
-  el.innerHTML = `<span class="name"><b>${r.n}</b>${r.name}</span><span class="state">${r.phase2 ? 'phase 2 · inactive' : 'empty'}</span>`;
-  el.setAttribute('aria-label', `${r.n} ${r.name}: ${r.phase2 ? 'phase 2 · inactive' : 'empty'}`);
-  el.addEventListener('click', () => follow(r.id));
-  const chip = new CSS2DObject(anchor(el)); chip.position.set(cx, 1.15, r.z + .2); scene.add(chip);
-  roomObjs[r.id] = { r, cx, cz, light, chipEl: el, occupied: new Set() };
+function chair(x,z){box(.72,.15,.72,x,.48,z,matInset);box(.12,.55,.12,x,.24,z,matCopper);box(.75,.75,.14,x,.88,z-.34,matWall);}
+for(const r of DESKTOP_ROOMS){
+  const cx=r.x+r.w/2,cz=r.z+r.d/2,front=r.z+r.d,lines=r.phase2?lineDash:lineDim;
+  const signLow=r.id==='engine'||r.id==='dock';
+  box(r.w-.12,.08,r.d-.12,cx,.04,cz,r.phase2?matHull:matFloor,lines);
+  // Deep side walls, a pressure lintel and an open front turn each bay into a room.
+  for(const x of [r.x,r.x+r.w]){box(.22,5.5,r.d,x,2.75,cz,matWall);box(.44,5.65,.5,x,2.82,front,matIvory);box(.065,4.5,.53,x+(x<cx?.25:-.25),2.6,front,matLamp);}
+  box(r.w,1.05,.5,cx,5.15,front,matWall);box(r.w-.5,.07,.58,cx,4.61,front,matWarmLamp);
+  box(r.w-.2,.08,r.d,cx,5.72,cz,matGlass);
+  // Windows open behind the bridge and work bays; archive and engine are solid.
+  if(['bridge','workshop','review','dock'].includes(r.id)){
+    box(r.w-.3,1.1,.18,cx,.55,r.z,matWall);box(r.w-.3,.75,.18,cx,5.03,r.z,matWall);
+    for(const dx of [-.32,.32])box(.12,3.7,.22,cx+dx*r.w,2.9,r.z,matIvory);
+    box(r.w-.3,3.65,.035,cx,2.92,r.z,matGlass);
+  }else box(r.w-.2,5.5,.18,cx,2.75,r.z,matWall);
+  const furniture={desks:[],bench:null,lectern:null,airlockDoor:null,archiveDoor:null,archiveHinge:null,engine:[]};
+  for(const [sx,sz]of r.seats){
+    if(r.phase2||r.id==='airlock')continue;
+    const top=dynamicBox(1.35,.17,.82,sx,.88,sz+.45,matIvory);furniture.desks.push({top,position:new THREE.Vector3(sx,0,sz),seat:new THREE.Vector3(sx,0,sz)});box(1.15,.70,.65,sx,.43,sz+.45,matWall);
+    box(.65,.37,.08,sx,1.18,sz+.75,matInset);box(.54,.24,.018,sx,1.2,sz+.699,matLamp);
+    chair(sx,sz-.35);
+    box(.18,.13,.23,sx+.47,1.02,sz+.30,matCopper);
+  }
+  if(r.id==='workshop'){
+    for(let j=0;j<8;j++)box(.16,.72,.10,r.x+.45+j*.26,2.35,r.z+.15,j%2?matIvory:matCopper);
+    for(const z of [r.z+1.1,r.z+2.4]){box(.7,1.0,.8,r.x+.65,.5,z,matCopper);box(.56,.05,.66,r.x+.65,1.03,z,matIvory);}
+  }
+  if(r.id==='archive')for(const x of [r.x+.6,r.x+r.w-.6])for(let y=.5;y<4.5;y+=.65){box(.75,.1,3.7,x,y,r.z+2.1,matCopper);for(let k=0;k<8;k++)box(.65,.42,.30,x,y+.25,r.z+.5+k*.43,matIvory);}
+  if(r.id==='airlock'){furniture.airlockDoor=dynamicBox(2.55,3.5,.25,cx,1.75,r.z+.25,matCopper);box(.07,3.4,.30,cx,1.75,r.z+.41,matLamp);}
+  if(r.phase2){for(const dx of [-.7,.7])furniture.engine.push(dynamicBox(.75,3.1,1.3,cx+dx,1.55,r.z+2.0,matHull,lineDash));}
+  furniture.bench=r.id==='workshop'?furniture.desks[0]?.top:null;
+  furniture.lectern=r.id==='review'?furniture.desks[0]?.top:null;
+  if(furniture.lectern)furniture.lectern.rotation.x=-.12;
+  if(r.id==='archive'){
+    box(1.45,2.25,.9,cx,1.12,r.z+.6,matWall);
+    const hinge=new THREE.Group();hinge.position.set(cx-.61,1.12,r.z+1.08);interiorGroup.add(hinge);
+    const door=dynamicBox(1.22,2.04,.10,0,0,0,matCopper);interiorGroup.remove(door);hinge.add(door);door.position.set(.61,0,0);
+    furniture.archiveHinge=hinge;furniture.archiveDoor=door;
+  }
+  const light=new THREE.PointLight('#39d0ff',0,11,2);light.position.set(cx,2.6,cz);interiorGroup.add(light);
+  const practical=null; // The key and hemisphere light provide the fixed practical wash.
+  const view={eye:new THREE.Vector3(cx+.15,2.35,front+5.4),target:new THREE.Vector3(cx+.85,1.65,cz-.15)};
+  interiorRooms[r.id]={r,cx,cz,front,light,practical,furniture,view,doorway:new THREE.Vector3(cx,0,front+.6),signHome:new THREE.Vector3(cx,signLow?2.5:4.5,front+.35),screenMount:new THREE.Vector3(cx-3.2,4.45,r.z+1)};
 }
-scene.add(new THREE.AmbientLight('#39d0ff', .22));
-const key = new THREE.DirectionalLight('#cfe6ef', .9); key.position.set(-6, 12, 4); scene.add(key);
-const fill = new THREE.DirectionalLight('#39d0ff', .25); fill.position.set(8, 6, -8); scene.add(fill);
+// Foreground furniture puts the observer inside the same lived-in deck.
+for(const side of [-1,1]){
+  box(2.6,.8,1.5,side*11,.4,9.5,matWall);box(2.7,.15,1.6,side*11,.87,9.5,matIvory);
+  box(.85,.70,.85,side*15.5,.35,7.5,matCopper);box(.9,.08,.9,side*15.5,.74,7.5,matIvory);
+  for(const z of [6.8,11.5]){box(.12,1.0,.12,side*5.8,.5,z,matCopper);beam([side*5.8,1,z],[side*9.2,1,z],.08,matIvory);}
+}
+
+mergeStaticMeshes(interiorGroup,staticMeshes);
+return {group:interiorGroup,rooms:interiorRooms};
+}
+function buildPhone(){
+  const group=new THREE.Group();group.name='phone-rooms';scene.add(group);const rooms={};
+  const floorMat=new THREE.MeshStandardMaterial({color:'#161d26',roughness:.9,metalness:.05});
+  const wallMat=new THREE.MeshStandardMaterial({color:'#141b22',roughness:.9});
+  const hullMat=new THREE.MeshStandardMaterial({color:'#0d1117',roughness:.95});
+  function block(w,h,d,x,y,z,mat,lines){const g=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(g,mat);m.position.set(x,y,z);group.add(m);if(lines){const l=new THREE.LineSegments(new THREE.EdgesGeometry(g),lines);l.position.copy(m.position);if(lines===lineDash)l.computeLineDistances();group.add(l);}return m;}
+  block(18,.18,12,0,-.12,0,hullMat);
+  for(const r of PHONE_ROOMS){
+    const cx=r.x+r.w/2,cz=r.z+r.d/2,front=r.z+r.d,lines=r.phase2?lineDash:lineCyan;
+    block(r.w-.12,.08,r.d-.12,cx,.04,cz,r.phase2?hullMat:floorMat,lines);
+    block(r.w,.55,.08,cx,.275,r.z,wallMat,lines);
+    block(.08,.55,r.d,r.x,.275,cz,wallMat,lines);
+    const light=new THREE.PointLight('#39d0ff',0,7,2);light.position.set(cx,1.6,cz);group.add(light);
+    for(const [sx,sz]of r.seats)if(!r.phase2&&r.id!=='airlock')block(.9,.42,.5,sx,.25,sz+.55,wallMat);
+    const point=new THREE.Vector3(cx,0,cz);
+    rooms[r.id]={r,cx,cz,front,light,practical:null,furniture:{desks:[],bench:null,lectern:null,airlockDoor:null,archiveDoor:null,archiveHinge:null,engine:[]},doorway:point.clone(),view:{target:point,eye:point.clone().add(CAM)},signHome:new THREE.Vector3(cx,1.15,r.z+.2),screenMount:null};
+  }
+  group.add(new THREE.AmbientLight('#39d0ff',.22));const key=new THREE.DirectionalLight('#cfe6ef',.9);key.position.set(-6,12,4);group.add(key);const fill=new THREE.DirectionalLight('#39d0ff',.25);fill.position.set(8,6,-8);group.add(fill);
+  return {group,rooms};
+}
+
+
+const desktopSet=buildInterior(),phoneSet=buildPhone();
+const interiorGroup=desktopSet.group;
+const stationShell={group:interiorGroup,tick(){}};
+interiorGroup.add(new THREE.AmbientLight('#a4bdca',.55));interiorGroup.add(new THREE.HemisphereLight('#bfe8ff','#4c3030',.70));
+const key=new THREE.DirectionalLight('#ffe4c1',2.3);key.position.set(-8,15,12);interiorGroup.add(key);
+Object.assign(key.shadow.camera,{left:-25,right:25,top:24,bottom:-24,near:.5,far:65});key.shadow.bias=-.00015;key.shadow.normalBias=.035;key.shadow.radius=3;key.shadow.autoUpdate=false;
+const fill=new THREE.DirectionalLight('#87cfff',.70);fill.position.set(8,6,-8);interiorGroup.add(fill);
+function requestShadowUpdate(){renderer.shadowMap.needsUpdate=true;key.shadow.needsUpdate=true;}
+function anchor(el,decorative){const wrapper=document.createElement('div');if(decorative)wrapper.setAttribute('aria-hidden','true');wrapper.appendChild(el);return wrapper;}
+const roomObjs={};
+for(const r of ROOMS){
+  const el=document.createElement('button');el.type='button';el.className='chip-room'+(r.phase2?' phase2':'');
+  el.innerHTML=`<span class="name"><b>${r.n}</b>${r.name}</span><span class="state">${r.phase2?'phase 2 · inactive':'empty'}</span>`;
+  el.setAttribute('aria-label',`${r.n} ${r.name}: ${r.phase2?'phase 2 · inactive':'empty'}`);el.addEventListener('click',()=>follow(r.id));
+  const chip=new CSS2DObject(anchor(el));chip.center.set(.5,1);scene.add(chip);labels.domElement.appendChild(chip.element);
+  roomObjs[r.id]={chip,chipEl:el,occupied:new Set(),signMount:new THREE.Vector3()};
+}
+let profileReady=false;
+function selectStageProfile(next){
+  const changed=next!==renderProfile,phone=next==='phone';renderProfile=next;resolveEffects();ROOMS=phone?PHONE_ROOMS:DESKTOP_ROOMS;DOCK_GATE=phone?[2,-6.2]:[13.4,5];
+  const set=phone?phoneSet:desktopSet;desktopSet.group.visible=!phone;phoneSet.group.visible=phone;
+  for(const r of ROOMS){const o=roomObjs[r.id];Object.assign(o,set.rooms[r.id]);o.chip.position.copy(o.signHome);o.signMount.copy(o.signHome);}
+  camera=phone?phoneCamera:perspectiveCamera;labelCamera=camera.clone();setHome();
+  renderer.shadowMap.enabled=effects.shadows;key.castShadow=effects.shadows;
+  const mapSize=next==='desktop'?2048:1024;
+  if(key.shadow.mapSize.x!==mapSize){key.shadow.mapSize.set(mapSize,mapSize);if(key.shadow.map){key.shadow.map.dispose();key.shadow.map=null;}}
+  requestShadowUpdate();scene.environment=effects.environment?ensureEnvironment():null;
+  document.documentElement.dataset.renderProfile=next;
+  if(!profileReady){target.copy(HOME);cameraEye.copy(HOME_EYE);wantTarget.copy(target);wantEye.copy(cameraEye);}
+  if(changed&&profileReady){
+    const o=following&&roomObjs[following];target.copy(o?o.view.target:HOME);cameraEye.copy(o?o.view.eye:HOME_EYE);wantTarget.copy(target);wantEye.copy(cameraEye);zoom=wantZoom=phone&&following?1.9:1;cameraMotion=null;
+    for(const run of runs.values())if(run.obj){const seat=roomObjs[run.room].r.seats[run.seat||0];run.obj.position.set(seat[0],0,seat[1]);run.obj.center.set(phone?.5:0,phone?.5:0);run.walk0=undefined;}
+    for(const f of Object.values(fixtures)){const seat=roomObjs[f.room].r.seats[0];f.obj.position.set(seat[0],0,seat[1]);f.obj.center.set(phone?.5:0,phone?.5:0);}
+  }
+}
+
+// A 64px-per-face nebula cubemap, generated once, is reflected by copper and glass.
+// It has the same violet/cyan family as the existing sky and carries no facts.
+let environmentTarget=null;
+function ensureEnvironment(){
+  if(environmentTarget)return environmentTarget.texture;
+  const envScene=new THREE.Scene();
+  const envMaterial=new THREE.ShaderMaterial({side:THREE.BackSide,
+    vertexShader:`varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`varying vec3 ray;
+      float hash(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+      void main(){vec3 p=normalize(ray);float cloud=.5+.5*sin(p.x*7.0+p.y*9.0+sin(p.z*13.0)*1.7);
+        float ribbon=pow(max(0.0,1.0-abs(p.y*.85+p.x*.48+sin(p.z*4.0)*.16)),3.0);
+        vec3 nebula=mix(vec3(.055,.015,.16),vec3(.22,.035,.16),cloud)*ribbon;
+        vec3 cyan=vec3(.065,.19,.25)*pow(max(0.0,dot(p,normalize(vec3(.4,.7,-.2)))),8.0);
+        float sun=pow(max(0.0,dot(p,normalize(vec3(-.4,.8,.25)))),64.0);
+        float star=step(.9975,hash(floor(p*110.0)))*.40;
+        gl_FragColor=vec4(vec3(.018,.026,.038)+nebula+cyan+vec3(.8,.61,.39)*sun+star,1.0);}`});
+  const envSphere=new THREE.Mesh(new THREE.SphereGeometry(20,24,16),envMaterial);envScene.add(envSphere);
+  const cube=new THREE.WebGLCubeRenderTarget(64,{type:THREE.HalfFloatType});
+  new THREE.CubeCamera(.1,30,cube).update(renderer,envScene);
+  const filter=new THREE.PMREMGenerator(renderer);environmentTarget=filter.fromCubemap(cube.texture);
+  cube.dispose();filter.dispose();envSphere.geometry.dispose();envMaterial.dispose();return environmentTarget.texture;
+}
+
+// Room light is already a word-derived state. The cone and its floor reflection
+// only echo that existing light; they never derive or introduce a status.
+function makeRoomAtmosphere(o){
+  const uniforms={ink:{value:o.light.color.clone()},power:{value:0}};
+  const coneMaterial=new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:false,side:THREE.FrontSide,blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 vUv;varying vec3 vNormal;varying vec3 vView;void main(){vUv=uv;vNormal=normalize(normalMatrix*normal);vec4 p=modelViewMatrix*vec4(position,1.0);vView=-p.xyz;gl_Position=projectionMatrix*p;}`,
+    fragmentShader:`uniform vec3 ink;uniform float power;varying vec2 vUv;varying vec3 vNormal;varying vec3 vView;
+      void main(){float soft=pow(abs(dot(normalize(vNormal),normalize(vView))),1.1);
+        float ends=smoothstep(.0,.18,vUv.y)*(1.0-smoothstep(.68,1.0,vUv.y));
+        float alpha=soft*ends*(.35+.65*vUv.y)*power*.065;
+        gl_FragColor=vec4(ink,alpha);}`});
+  const radius=Math.min(o.r.w,o.r.d)*.38;
+  const cone=new THREE.Mesh(new THREE.CylinderGeometry(.10,radius,1.65,16,1,true),coneMaterial);
+  cone.position.set(o.cx,.98,o.cz);cone.visible=false;cone.renderOrder=3;desktopSet.group.add(cone);
+  const reflectionMaterial=new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`uniform vec3 ink;uniform float power;varying vec2 vUv;
+      void main(){vec2 p=(vUv-.5)*2.0;float pool=exp(-dot(p,p)*5.5);
+        float seam=exp(-p.x*p.x*95.0-p.y*p.y*3.0)*.24;
+        float brush=.90+.10*sin(vUv.y*290.0);gl_FragColor=vec4(ink,(pool+seam)*brush*power*.09);}`});
+  const reflection=new THREE.Mesh(new THREE.PlaneGeometry(o.r.w*.90,o.r.d*.82),reflectionMaterial);
+  reflection.rotation.x=-Math.PI/2;reflection.position.set(o.cx,.087,o.cz);reflection.visible=false;reflection.renderOrder=2;desktopSet.group.add(reflection);
+  return {cone,reflection,uniforms};
+}
+for(const o of Object.values(desktopSet.rooms))if(!o.r.phase2)o.atmosphere=makeRoomAtmosphere(o);
+function updateRoomAtmosphere(o){
+  if(!o.atmosphere)return;
+  const {cone,reflection,uniforms}=o.atmosphere,lit=o.light.intensity>.02;
+  uniforms.ink.value.copy(o.light.color);uniforms.power.value=Math.min(1,o.light.intensity/4.5);
+  cone.visible=effects.volumes&&lit;reflection.visible=effects.reflection&&lit;
+}
 // Begin distant dreadnaught. A static, facts-free discovery below the station.
 function createDistantDreadnaught() {
   const ship=new THREE.Group();ship.name='distant-dreadnaught';
@@ -733,11 +879,18 @@ function createAmbientSky() {
       group.position.copy(viewCamera.position).addScaledVector(new THREE.Vector3(0,0,-1).applyQuaternion(viewCamera.quaternion),75);
       origin.copy(viewCamera.position);inverse.copy(group.quaternion).invert();
       const half=8.2, aspect=width/height;
+      group.scale.setScalar(viewCamera.isPerspectiveCamera?2*75*Math.tan(THREE.MathUtils.degToRad(viewCamera.fov/2))/16.4:1);
       uniforms.aspect.value=aspect;
       dreadnaught.position.set(half*aspect*.16,-11.0,-24);dreadnaught.scale.setScalar(width<=720?.68:1);
       for(const body of planets){const [x,y,z]=body.layout;body.orbit.position.set(half*aspect*x,y,z);body.orbit.visible=width>720||body===near||body===far||body===moon;}
       if(width<=720){near.orbit.position.set(-half*aspect*.95,1.1,-1);far.orbit.position.set(half*aspect*.78,2.9,-16);far.orbit.scale.setScalar(.48);}else far.orbit.scale.setScalar(1);
       starLayers[1].points.visible=width>720;
+      if(viewCamera.isPerspectiveCamera){
+        // Retained artworks occupy the glazed upper view and open end, not the floor.
+        near.orbit.position.set(-half*aspect*.70,4.8,-3);near.orbit.scale.setScalar(.82);
+        far.orbit.position.set(half*aspect*.67,5.8,-12);far.orbit.scale.setScalar(.8);
+        dreadnaught.position.set(half*aspect*.38,9.0,-20);dreadnaught.scale.setScalar(1.15);
+      }else near.orbit.scale.setScalar(1);
     },
     tick(milliseconds, still, viewCamera) {
       if(lastTime!==null&&!still)seconds+=Math.min(milliseconds-lastTime,1000)/1000;
@@ -746,7 +899,9 @@ function createAmbientSky() {
       // Only camera motion enters this backdrop; a wrapped field has no empty border.
       delta.copy(viewCamera.position).sub(origin).applyQuaternion(inverse);
       uniforms.pan.value.set(delta.x,delta.y);
-      uniforms.span.value.set((viewCamera.right-viewCamera.left)/viewCamera.zoom,(viewCamera.top-viewCamera.bottom)/viewCamera.zoom);
+      const spanY=viewCamera.isPerspectiveCamera?2*75*Math.tan(THREE.MathUtils.degToRad(viewCamera.fov/2))/viewCamera.zoom:(viewCamera.top-viewCamera.bottom)/viewCamera.zoom;
+      uniforms.span.value.set(spanY*(innerWidth/innerHeight),spanY);
+      if(viewCamera.isPerspectiveCamera){group.quaternion.copy(viewCamera.quaternion);group.position.copy(viewCamera.position).addScaledVector(new THREE.Vector3(0,0,-1).applyQuaternion(viewCamera.quaternion),75);}
     }
   };
 }
@@ -758,42 +913,45 @@ ambientSky.place(camera,innerWidth,innerHeight);
 document.body.append(labels.domElement);
 // End ambient space.
 
-// post: one bloom pass with a threshold that catches only the edge lines and the state lights
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 1.1, .5, .32);
-if (!reduced) composer.addPass(bloom);
-composer.addPass(new OutputPass());
-function setMotion(r) { reduced = r; if (reduced) composer.removePass(bloom); else if (!composer.passes.includes(bloom)) composer.insertPass(bloom, 1); document.documentElement.dataset.motion = reduced ? 'reduced' : 'full'; document.documentElement.dataset.bloom = composer.passes.includes(bloom) ? 'on' : 'off'; }
-rmq.addEventListener('change', e => setMotion(e.matches));
-setMotion(rmq.matches);
-
-function layoutHud() {
-  const top = document.querySelector('.hud.top').offsetHeight, bottom = document.querySelector('.hud.bottom').offsetHeight;
-  if (top === layoutHud.top && bottom === layoutHud.bottom) return;
-  layoutHud.top = top; layoutHud.bottom = bottom;
-  document.documentElement.style.setProperty('--hudtop', (top + 8) + 'px'); document.documentElement.style.setProperty('--hudbottom', (bottom + 8) + 'px');
+// Optional post costs are isolated. DoF is a measured candidate at ?dof=1;
+// it is never allocated or rendered on the phone or under reduced motion.
+const composer=new EffectComposer(renderer);
+const renderPass=new RenderPass(scene,camera);composer.addPass(renderPass);
+let dof=null;
+const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.28,.28,.9);
+composer.addPass(bloom);const outputPass=new OutputPass();composer.addPass(outputPass);
+function syncPost(){
+  const phone=renderProfile==='phone';
+  bloom.strength=phone?1.1:.28;bloom.radius=phone?.5:.28;bloom.threshold=phone?.32:.9;
+  bloom.enabled=!reduced&&(phone||effects.bloom);
+  if(Q.get('dof')==='1'&&!phone&&!reduced&&!dof){dof=new BokehPass(scene,camera,{focus:10,aperture:.001,maxblur:.004});composer.insertPass(dof,1);}
+  if(dof){dof.camera=camera;dof.enabled=!phone&&!reduced&&profileReady&&Boolean(following);dof.uniforms.focus.value=cameraEye.distanceTo(target);dof.uniforms.aspect.value=camera.aspect;}
+  document.documentElement.dataset.bloom=bloom.enabled?'on':'off';
 }
-function resize() {
-  layoutHud();
-  const w = stage.clientWidth, h = stage.clientHeight, aspect = w / h, half = 8.2;
-  if (!w || !h) return;   // AUDIT-CDH-0013 F2: the stage is hidden under calm; sizing it now would write NaN bounds
-  camera.left = -half * aspect; camera.right = half * aspect; camera.top = half; camera.bottom = -half; camera.updateProjectionMatrix();
-  ambientSky.place(camera,w,h);
-  renderer.setSize(w, h, false); composer.setSize(w, h); labels.setSize(w, h); bloom.setSize(w, h);
+function setMotion(value){reduced=value;syncPost();document.documentElement.dataset.motion=reduced?'reduced':'full';if(reduced&&profileReady){setPaused(true);settleCamera(performance.now());for(const run of runs.values())if(run.obj&&run.to){run.obj.position.copy(run.to);run.walk0=undefined;if(run.leaving&&run.remove){run.remove();run.removeAfter=0;}}requestShadowUpdate();}}
+rmq.addEventListener('change',e=>setMotion(e.matches));
+function layoutHud(){const top=document.querySelector('.hud.top').offsetHeight,bottom=document.querySelector('.hud.bottom').offsetHeight;if(top===layoutHud.top&&bottom===layoutHud.bottom)return;layoutHud.top=top;layoutHud.bottom=bottom;document.documentElement.style.setProperty('--hudtop',(top+8)+'px');document.documentElement.style.setProperty('--hudbottom',(bottom+8)+'px');}
+function resize(){
+  layoutHud();const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;
+  selectStageProfile(profileFor(w));const aspect=w/h,half=8.2;
+  perspectiveCamera.aspect=aspect;perspectiveCamera.updateProjectionMatrix();
+  phoneCamera.left=-half*aspect;phoneCamera.right=half*aspect;phoneCamera.top=half;phoneCamera.bottom=-half;phoneCamera.updateProjectionMatrix();
+  camera.position.copy(cameraEye);camera.lookAt(target);camera.updateMatrixWorld();labelCamera.copy(camera);
+  renderPass.camera=camera;ambientSky.place(camera,w,h);
+  renderer.setSize(w,h,false);composer.setSize(w,h);labels.setSize(w,h);bloom.setSize(w,h);syncPost();
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize',resize);resize();setMotion(rmq.matches);
 
 // pan, zoom, follow
 let drag = null;
 const gl = renderer.domElement;
 gl.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, t: wantTarget.clone() }; gl.setPointerCapture(e.pointerId); });
-gl.addEventListener('pointermove', e => { if (!drag) return; const k = (camera.right - camera.left) / stage.clientWidth / zoom; const dx = (e.clientX - drag.x) * k, dy = (e.clientY - drag.y) * k; const right = new THREE.Vector3(1, 0, -1).normalize(), fwd = new THREE.Vector3(-1, 0, -1).normalize(); wantTarget.copy(drag.t).addScaledVector(right, -dx).addScaledVector(fwd, -dy); following = null; travelCamera(); setFollowing(); });
+gl.addEventListener('pointermove', e => { if (!drag) return; const k=camera.isPerspectiveCamera?2*cameraEye.distanceTo(target)*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/stage.clientHeight/zoom:(camera.right-camera.left)/stage.clientWidth/zoom; const dx = (e.clientX - drag.x) * k, dy = (e.clientY - drag.y) * k; const right = new THREE.Vector3(1, 0, -1).normalize(), fwd = new THREE.Vector3(-1, 0, -1).normalize(); wantTarget.copy(drag.t).addScaledVector(right, -dx).addScaledVector(fwd, -dy); wantEye.copy(cameraEye).add(wantTarget.clone().sub(target));following = null; travelCamera(); setFollowing(); });
 gl.addEventListener('pointerup', () => { drag = null; });
 gl.addEventListener('wheel', e => { e.preventDefault(); wantZoom = Math.min(3, Math.max(.6, wantZoom * (e.deltaY > 0 ? .9 : 1.1))); travelCamera(); }, { passive: false });
 let following = null;
-function follow(id) { const o = roomObjs[id]; if (!o) return; following = id; wantTarget.set(o.cx, 0, o.cz); wantZoom = 1.9; travelCamera(); setFollowing(); }
-function unfollow() { following = null; wantTarget.copy(HOME); wantZoom = 1; travelCamera(); setFollowing(); }
+function follow(id){const o=roomObjs[id];if(!o)return;following=id;wantTarget.copy(o.view.target);wantEye.copy(o.view.eye);wantZoom=renderProfile==='phone'?1.9:1;travelCamera();setFollowing();}
+function unfollow(){following=null;wantTarget.copy(HOME);wantEye.copy(HOME_EYE);wantZoom=1;travelCamera();setFollowing();}
 function setFollowing() {
   for (const o of Object.values(roomObjs)) o.chipEl.classList.toggle('on', o.r.id === following);
   const f = document.getElementById('following');
@@ -811,16 +969,16 @@ function placeRun(run) {
   const svg = chibi(run.actor, 'working', false); el.appendChild(svg);
   const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = run.mapping; el.appendChild(tag);
   const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub);
-  const obj = new CSS2DObject(anchor(el)); scene.add(obj);   // AUDIT-CDH-0013 F6: the portrait is decorative (aria-hidden on the svg); the tag and the bubble are text
+  const obj = new CSS2DObject(anchor(el));if(renderProfile!=='phone')obj.center.set(0,0);scene.add(obj);   // AUDIT-CDH-0013 F6: the portrait is decorative (aria-hidden on the svg); the tag and the bubble are text
   run.el = el; run.svg = svg; run.bubble = bub; run.obj = obj;
-  run.from = new THREE.Vector3(DOCK_GATE[0], 0, DOCK_GATE[1]); run.to = new THREE.Vector3(sx, 0, sz); run.walk0 = performance.now();
-  obj.position.copy(reduced ? run.to : run.from);
+  run.from = new THREE.Vector3(DOCK_GATE[0], 0, DOCK_GATE[1]); run.to = new THREE.Vector3(sx, 0, sz); run.walk0 = motionClock;
+  obj.position.copy(reduced||run.historical?run.to:run.from);if(run.historical)run.walk0=undefined;
 }
 function retireRun(run) {
   const o = roomObjs[run.room]; o.occupied.delete(run.seat);
-  run.from = run.obj.position.clone(); run.to = new THREE.Vector3(DOCK_GATE[0], 0, DOCK_GATE[1]); run.walk0 = performance.now(); run.leaving = true;
+  run.from = run.obj.position.clone(); run.to = new THREE.Vector3(DOCK_GATE[0], 0, DOCK_GATE[1]); run.walk0 = motionClock; run.leaving = true;
   const remove = () => { scene.remove(run.obj); run.obj.element.remove(); };
-  if (reduced) remove(); else setTimeout(remove, MOTION.travel);
+  if(reduced||run.historical)remove();else{run.removeAfter=motionClock+MOTION.travel;run.remove=remove;}
 }
 function say(run, e) {
   const [chip, cls] = chipFor(e);
@@ -832,7 +990,7 @@ function say(run, e) {
 function showBubble(owner, room) {
   const old = roomBubbles.get(room);
   if (old && old.owner !== owner) { old.owner.bubble.classList.remove('show'); old.owner.bubble.style.visibility = 'hidden'; old.owner.bubbleUntil = 0; }
-  owner.bubbleUntil = performance.now() + 7000;
+  owner.bubbleUntil = motionClock + 7000;
   owner.bubble.dataset.room = room;
   owner.bubble.style.visibility = 'hidden';
   owner.bubble.classList.add('show');
@@ -860,38 +1018,42 @@ function fixture(actor, room, mode) {
   const svg = chibi(actor, mode, false); el.appendChild(svg);
   const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = actor === 'michou' ? 'you' : 'kgme.guard'; el.appendChild(tag);
   const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub);
-  const obj = new CSS2DObject(anchor(el)); obj.position.set(sx, 0, sz); scene.add(obj);
+  const obj = new CSS2DObject(anchor(el));if(renderProfile!=='phone')obj.center.set(0,0);obj.position.set(sx,0,sz);scene.add(obj);
   fixtures[actor] = { el, svg, bubble: bub, obj, room, mode, until: 0, last: null };
 }
 
 // ---------------------------------------------------------------- apply events as the clock passes them
-function apply(e) {
-  let run = runs.get(e.run_id);
-  const [actorSprite] = spriteFor(e.actor);
-  if (!run) {
-    const [actor, room] = spriteFor(e.actor);
-    run = { id: e.run_id, actor, room, mapping: mapping(e.actor), events: [], first: Date.parse(e.ts), closed: false };
-    runs.set(run.id, run);
-    if (actor === 'michou' || actor === 'guard') run.fixture = actor; else placeRun(run);
+function apply(e){
+  const historical=replayHydrating&&Date.parse(e.ts)<clock;
+  let run=runs.get(e.run_id);const [actorSprite]=spriteFor(e.actor);
+  if(!run){
+    const [actor,room]=spriteFor(e.actor);
+    run={id:e.run_id,actor,room,mapping:mapping(e.actor),events:[],first:Date.parse(e.ts),closed:false,historical};runs.set(run.id,run);
+    if(actor==='michou'||actor==='guard')run.fixture=actor;else placeRun(run);
   }
-  if (run.closed) { run.closed = false; placeRun(run); }
+  run.historical=historical;
+  if(run.closed){run.closed=false;placeRun(run);}
   run.events.push(e);
-  if (e.actor.startsWith('arbiter.')) { arbiterSpeaks(e); }
-  else if (fixtures[actorSprite]) { fixtureSpeaks(fixtures[actorSprite], e); }
-  else say(run, e);
-  if (e.status === 'refused') { const g = fixtures.guard; fixtureSpeaks(g, e, '<span class="chip c-block">refused</span>'); roomObjs.airlock.flash = performance.now() + 1800; }
-  if (!run.fixture && runClosed(run)) { run.closed = true; retireRun(run); }
+  if(e.actor.startsWith('arbiter.'))arbiterSpeaks(e,historical);
+  else if(fixtures[actorSprite])fixtureSpeaks(fixtures[actorSprite],e,undefined,historical);
+  else if(!historical)say(run,e);
+  if(e.status==='refused'){
+    fixtureSpeaks(fixtures.guard,e,'<span class="chip c-block">refused</span>',historical);
+    roomObjs.airlock.flash=historical?0:motionClock+1800;
+  }
+  if(!run.fixture&&runClosed(run)){run.closed=true;retireRun(run);}
 }
-function fixtureSpeaks(f, e, chip) {
-  f.last = e; f.until = performance.now() + 9000; setMode(f.svg, 'working');
-  f.bubble.innerHTML = `<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}${chip || (e.kind === 'approval' ? '<span class="chip c-ok">approval</span>' : '')}`;
-  showBubble(f, f.room);
+function fixtureSpeaks(f,e,chip,historical=false){
+  f.last=e;f.until=historical?0:motionClock+9000;setMode(f.svg,historical?f.mode:'working');
+  f.bubble.innerHTML=`<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}${chip||(e.kind==='approval'?'<span class="chip c-ok">approval</span>':'')}`;
+  if(!historical)showBubble(f,f.room);
 }
+
 let arbiter = null;
-function arbiterSpeaks(e) {
+function arbiterSpeaks(e,historical=false) {
   if (!arbiter) { const o = roomObjs.review; const [sx, sz] = o.r.seats[2]; const el = document.createElement('div'); el.className = 'crew'; const svg = chibi('arbiter', 'working', false); el.appendChild(svg); const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'arbiter.*'; el.appendChild(tag); const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub); const obj = new CSS2DObject(anchor(el)); obj.position.set(sx, 0, sz); scene.add(obj); arbiter = { el, svg, bubble: bub, obj, last: null }; }
   arbiter.last = e;
-  arbiter.bubble.innerHTML = `<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}<span class="chip c-none">note</span>`; showBubble(arbiter, 'review'); arbiter.until = performance.now() + 12000;
+  arbiter.bubble.innerHTML = `<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}<span class="chip c-none">note</span>`; if(!historical)showBubble(arbiter,'review');arbiter.until=historical?0:motionClock+12000;if(historical)setMode(arbiter.svg,'idle');
 }
 
 function resetReplay() {
@@ -903,7 +1065,7 @@ function resetReplay() {
   if (arbiter) { scene.remove(arbiter.obj); arbiter.obj.element.remove(); arbiter = null; }
   for (const f of Object.values(fixtures)) { f.last = null; f.until = 0; f.bubble.classList.remove('show'); f.bubbleUntil = 0; setMode(f.svg, f.mode); }
   roomObjs.airlock.flash = 0;
-  cursor = 0; clock = START;
+  cursor = 0; clock = START; replayHydrating=true;
 }
 
 // ---------------------------------------------------------------- words: one snapshot feeds the HUD, the chips, the pane and the wall (AUDIT-CDH-0011 S1)
@@ -981,10 +1143,11 @@ function renderWords(now) {
     const want = cls === 's-block' ? ['#ff3d7f', 9] : cls === 's-amber' ? ['#ffb02e', 4.5] : cls === 's-live' ? ['#39d0ff', 2.6] : ['#39d0ff', 0];
     if (r.id === 'airlock' && o.flash && o.flash > now0) { want[0] = '#ff3d7f'; want[1] = 9; }
     o.light.color.set(want[0]); o.light.intensity += (want[1] - o.light.intensity) * (reduced ? 1 : .12);
+    updateRoomAtmosphere(o);
     for (const x of here) { const target = x.quiet ? 'waiting' : x.word; if (x.run.svg && x.run.mode !== target) { setMode(x.run.svg, target); x.run.mode = target; } }
   }
   const hullColor = snap.halt ? '#ff3d7f' : '#39d0ff';
-  lineCyan.color.set(hullColor);
+  lineCyan.color.set(hullColor);if(renderProfile!=='phone')lineCyan.color.multiplyScalar(2);
   document.getElementById('frame').style.setProperty('--hull', hullColor);
   document.getElementById('frame').style.setProperty('--hullglow', snap.halt ? 'rgba(255,61,127,.14)' : 'rgba(57,208,255,.10)');
   renderPane(snap); renderWall(snap);
@@ -1110,6 +1273,39 @@ function keepRoomFocusVisible() {
   focusedRoomAnchor.style.translate = (x - r.left) + 'px ' + (y - r.top) + 'px';
 }
 
+// One original button per doorway. Camera-stable signs keep their font, padding,
+// gap and width budget; only their physical anchor changes for the viewport.
+function placeDoorSigns(){
+  const w=stage.clientWidth,h=stage.clientHeight,top=(layoutHud.top||0)+8,bottom=h-(layoutHud.bottom||0)-8;
+  const items=ROOMS.map(r=>{const o=roomObjs[r.id];o.chip.position.copy(o.signHome);if(r.id===following&&renderProfile!=='phone')o.chip.position.set(o.cx+1.45,3.4,o.front+.1);return {o,width:o.chipEl.offsetWidth,height:o.chipEl.offsetHeight};});
+  const put=(item,x,y)=>{const p=item.o.chip.position.clone().project(labelCamera);p.x=x/w*2-1;p.y=1-y/h*2;item.o.chip.position.copy(p.unproject(labelCamera));item.o.signMount.copy(item.o.chip.position);};
+  if(renderProfile==='phone'&&!following){
+    const rows=[['bridge','workshop'],['review','engine'],['airlock'],['archive'],['dock']],lookup=new Map(items.map(x=>[x.o.r.id,x]));
+    const heights=rows.map(row=>Math.max(...row.map(id=>lookup.get(id).height))),total=heights.reduce((a,b)=>a+b,0)+8*(rows.length-1);
+    let y=top+Math.max(0,(bottom-top-total)/2);
+    for(let i=0;i<rows.length;i++){const row=rows[i],width=row.reduce((n,id)=>n+lookup.get(id).width,0)+8*(row.length-1);let x=(w-width)/2;for(const id of row){const item=lookup.get(id);put(item,x+item.width/2,y+item.height);x+=item.width+8;}y+=heights[i]+8;}
+    return;
+  }
+  // Preserve the door order and move only as far as a full label rectangle needs.
+  // The separation uses the actual painted box, not an assumed room-name width.
+  const placed=[],gap=8,step=Math.max(64,...items.map(x=>x.height+gap));
+  for(const item of items.sort((a,b)=>a.o.cx-b.o.cx)){
+    const p=item.o.chip.position.clone().project(labelCamera);if(p.z<-1||p.z>1)continue;
+    let x=(p.x+1)*w/2,y=(1-p.y)*h/2;
+    if(!following){x=Math.max(16+item.width/2,Math.min(w-16-item.width/2,x));y=Math.max(top+item.height,Math.min(bottom,y));}
+    const left=x-item.width/2;
+    const candidates=[0,-1,1,-2,2,-3,3,-4,4,-5,5,-6,6].map(n=>y+n*step);
+    let chosen=y;
+    for(const candidate of candidates){const rect={left,right:left+item.width,top:candidate-item.height,bottom:candidate};if(!following&&(rect.top<top||rect.bottom>bottom))continue;if(!placed.some(b=>rect.left<b.right+gap&&rect.right>b.left-gap&&rect.top<b.bottom+gap&&rect.bottom>b.top-gap)){chosen=candidate;break;}}
+    placed.push({left,right:left+item.width,top:chosen-item.height,bottom:chosen});put(item,x,chosen);
+  }
+}
+Object.defineProperty(window,'stationDiagnostics',{value:Object.freeze({snapshot(){
+  let visibleMeshes=0;scene.traverseVisible(o=>{if(o.isMesh)visibleMeshes++;});
+  return Object.freeze({profile:renderProfile,ready:profileReady,rooms:ROOMS.length,screens:document.querySelectorAll('.logic-screen').length,calm:document.body.classList.contains('calm'),reduced,motionClock,requested:Object.freeze({...requestedEffects,dof:Q.get('dof')==='1'}),effects:Object.freeze({...effects,shadows:renderer.shadowMap.enabled,bloom:bloom.enabled,dof:Boolean(dof?.enabled),environment:Boolean(scene.environment)}),camera:Object.freeze({type:camera.type,eye:cameraEye.toArray(),target:target.toArray(),zoom,following:profileReady?following:null}),shadow:Object.freeze({size:renderer.shadowMap.enabled?key.shadow.mapSize.x:0,autoUpdate:renderer.shadowMap.autoUpdate,crew:'exact SVG with CSS drop shadow'}),scene:Object.freeze({visibleMeshes,roofGlassPanels:renderProfile==='phone'?0:5,openEnd:renderProfile!=='phone'})});
+}}),writable:false,configurable:false});
+
+
 // ---------------------------------------------------------------- the loop
 let now0 = performance.now(), paused = false;
 function setPaused(on) {   // CDH-0014: auto-rotation-controls (ux-guidelines 108); the toggle keeps one name and reports its state
@@ -1118,31 +1314,38 @@ function setPaused(on) {   // CDH-0014: auto-rotation-controls (ux-guidelines 10
 }
 function frame(t) {
   requestAnimationFrame(frame);
-  now0 = t;
+  const calm=document.body.classList.contains('calm');
+  if(!reduced&&!calm)motionClock+=Math.min(t-motionLast,1000);motionLast=t;now0=motionClock;
   const dt = paused ? 0 : Math.min(t - lastReal, 1000); lastReal = t;   // a backgrounded tab pauses rAF; its first frame back must not jump the replay past its end (CW15's cause)
   clock += dt * SPEED;
   if (clock > loopEnd) { resetReplay(); loops += 1; }
   while (cursor < events.length && Date.parse(events[cursor].ts) <= clock) apply(events[cursor++]);
-  const calm = document.body.classList.contains('calm');
+  replayHydrating=false;
+
   settlePane();
   // bubbles fade on their own clock; walks and the camera only move while the deck is shown (calm does no scene work, S8)
   for (const run of runs.values()) {
-    if (!calm && run.obj && run.walk0 !== undefined) { const k = reduced ? 1 : Math.min(1, Math.max(0, (t - run.walk0) / MOTION.travel)); const s = easeOut(k); run.obj.position.lerpVectors(run.from, run.to, s); if (k >= 1) run.walk0 = undefined; }
-    if (run.bubble && run.bubbleUntil && t > run.bubbleUntil) { run.bubble.classList.remove('show'); run.bubbleUntil = 0; }
+    if (!calm && run.obj && run.walk0 !== undefined) { const k = reduced ? 1 : Math.min(1, Math.max(0, (motionClock - run.walk0) / MOTION.travel)); const s = easeOut(k); run.obj.position.lerpVectors(run.from, run.to, s); if (k >= 1) run.walk0 = undefined; }
+    if(run.removeAfter&&motionClock>=run.removeAfter){run.remove();run.removeAfter=0;}
+    if (run.bubble && run.bubbleUntil && motionClock > run.bubbleUntil) { run.bubble.classList.remove('show'); run.bubbleUntil = 0; }
   }
-  for (const f of Object.values(fixtures)) { if (f.until && t > f.until) { setMode(f.svg, f.mode); f.until = 0; } if (f.bubbleUntil && t > f.bubbleUntil) { f.bubble.classList.remove('show'); f.bubbleUntil = 0; } }
-  if (arbiter) { if (arbiter.bubbleUntil && t > arbiter.bubbleUntil) { arbiter.bubble.classList.remove('show'); arbiter.bubbleUntil = 0; } if (arbiter.until && t > arbiter.until) { setMode(arbiter.svg, 'idle'); arbiter.until = 0; } }
+  for (const f of Object.values(fixtures)) { if (f.until && motionClock > f.until) { setMode(f.svg, f.mode); f.until = 0; } if (f.bubbleUntil && motionClock > f.bubbleUntil) { f.bubble.classList.remove('show'); f.bubbleUntil = 0; } }
+  if (arbiter) { if (arbiter.bubbleUntil && motionClock > arbiter.bubbleUntil) { arbiter.bubble.classList.remove('show'); arbiter.bubbleUntil = 0; } if (arbiter.until && motionClock > arbiter.until) { setMode(arbiter.svg, 'idle'); arbiter.until = 0; } }
   if (!calm) {
     settleCamera(t);
     camera.zoom = zoom; camera.updateProjectionMatrix();
-    camera.position.copy(target).add(CAM); camera.lookAt(target);
-    document.getElementById('labels').style.setProperty('--z', zoom.toFixed(3));
+    camera.position.copy(cameraEye);camera.lookAt(target);
+    labelCamera.copy(camera);labelCamera.updateMatrixWorld();
+    if(effects.drift&&!reduced&&!following&&!cameraMotion&&!drag){const seconds=motionClock/1000;const drift=new THREE.Vector3(Math.sin(seconds/90)*.014,Math.sin(seconds/130)*.008,0);camera.position.add(drift);camera.lookAt(target.clone().add(drift));}
+    camera.updateMatrixWorld();
+    if(dof){dof.enabled=renderProfile!=='phone'&&!reduced&&Boolean(following);dof.uniforms.focus.value=cameraEye.distanceTo(target);}
+    document.getElementById('labels').style.setProperty('--z',renderProfile==='phone'?zoom.toFixed(3):(following?'1.45':'1.05'));
   }
   if (t - (frame.lastWords || 0) > 250) { frame.lastWords = t; renderWords(clock); }
   if (t - (frame.lastMotion || 0) > 1000) { frame.lastMotion = t; if (rmq.matches !== reduced) setMotion(rmq.matches); }
   stationShell.tick(t,reduced || calm);
   ambientSky.tick(t,reduced || calm,camera);
-  if (!calm) { composer.render(); labels.render(scene, camera); keepRoomFocusVisible(); layoutBubbles(t); }
+  if (!calm) { placeDoorSigns();composer.render(); labels.render(scene,labelCamera); keepRoomFocusVisible(); layoutBubbles(motionClock); }
 }
 
 (async () => {
@@ -1155,7 +1358,7 @@ function frame(t) {
   document.getElementById('systemorigin').textContent = location.origin;
   document.getElementById('replaymeta').textContent = `replay of ${events.length} ledger samples · 2026-10-08 ${fmtClock(START)} → ${fmtClock(lastTs)} · ×${SPEED} · loops`;
   if (reduced) setPaused(true);   // CDH-0014: moving content stops when reduced motion is requested; p or the control resumes it
-  lastReal = performance.now(); requestAnimationFrame(frame);
+  profileReady=true;lastReal = performance.now(); requestAnimationFrame(frame);
 })().catch(err => { document.getElementById('traysum').textContent = 'the cast or the ledger did not load: ' + err.message; console.error(err); });
 </script>
 
