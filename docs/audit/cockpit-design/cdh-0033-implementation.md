@@ -9,12 +9,14 @@ tier: 2
 status: final
 handoff: CDH-0033
 period: "2026-10-28/2026-10-29"
-reviewed_sha: 604c63d
+reviewed_sha: 8367014
 ---
 
 # CDH-0033: inside the ship
 
-Implementation checkpoint for 4 ordered increments, A through D. Michou selected direction 1 at 23:00, recorded in `604c63d` with score 4 × 0.8 = 3.2 and tally 11 of 11. The governing GPU limits are 10 ms mean and 12 ms P95 at 1440 × 900, with the 400 × 700 profile no worse than `9c360af`. The earlier handoff's geometry restriction and frame-budget wording are superseded by that direct ruling. Direction 2 remains a future row, “the approach”; direction 3 is recorded and not built. Cowork's native pass and Michou's look remain pending.
+The 4 ordered increments, A through D, are built and pass the Chromium/repository gate: 500 tests and 0 blocking lint. The final default measures 4.1175 ms GPU mean / 4.7714 ms P95 at 1440; the phone is below its paired baseline. Desktop bloom and follow depth of field are off by default behind the documented flags. **Attended stop: Safari cannot render while the Mac is locked; row 21 remains open.** Cowork's native pass and Michou's look remain pending.
+
+Michou selected direction 1 at 23:00, recorded in `604c63d` with score 4 × 0.8 = 3.2 and tally 11 of 11. The governing GPU limits are 10 ms mean and 12 ms P95 at 1440 × 900, with the 400 × 700 profile no worse than `9c360af`. The earlier handoff's geometry restriction and frame-budget wording are superseded by that direct ruling. Direction 2 remains a future row, “the approach”; direction 3 is recorded and not built.
 
 ## A. Render
 
@@ -50,15 +52,38 @@ At the compact width, Workshop and Review overview screens sit immediately outsi
 
 Interaction checks cover 5 paths: calm interrupting travel and returning to a different room; a new run arriving between word updates followed by phone/desktop resize and Escape; changing lifecycle words without restarting unchanged panel travel; reduced motion turning off before a new follow; and Workshop followed by Escape restoring all 7 screens and their original sign gaps. The pane and screens use a fresh shared snapshot on direct refresh and resize. Text changes invalidate screen geometry only when its measured bounds change.
 
+## D. Standing station checks
+
+The station test module contains 11 pytest cases backed by 1 observed Chromium session. It embeds the 12 harness modules, materializes them in pytest's temporary tree, and reads the real station source. The historical baseline is extracted from `9c360af` and checked against its recorded SHA-256. The existing local Three 0.182.0 package and installed Chrome/Metal renderer are prerequisites; their absence fails the test instead of skipping it. No dependency, build step or Makefile change is added.
+
+The suite measures the 3 paired 30-second GPU runs, the 12 chip cases, all 54 focus observations, every room's pane/screen parity, exact calm pixels, four-second reduced-motion pixels and diagnostics, crew routes, room props, 5 screen interaction paths and the complete contrast/coverage sweep. Six focus inventories require exactly the original 9 sequential controls, so an extra Tab stop cannot hide after the fixed traversal. Hidden screen descendants remain required by text coverage. Runtime errors, external requests, source mutation and missing GPU queries fail the suite. A bounded 840-second browser watchdog precedes the 900-second subprocess timeout.
+
+The first D gate caught a desktop GPU tail failure on C's unchanged source: 7.9513 ms mean / 13.7544 ms P95 against 10 / 12 ms. The paired phone observation passed at 1.6259 / 1.9081 versus 2.2689 / 3.5355. All other station checks passed. Four policy canaries also failed because the chosen pytest base directory was inside the worktree, making their intended outside paths permitted repository paths. A second custom base under `/private/tmp` left 2 of those failures because that directory is also explicitly permitted by the repository configuration. Both guard tests pass with pytest's normal temporary location, which the final gate restores while keeping the uv cache inside the worktree. No policy code changes follow from those fixture mistakes. The failed evidence is retained; D is not accepted by substituting the earlier passing C timing. [First D observation](../../../logs/scratch/design-review/cdh-0033/part-d-pytest-1/station-native0/evidence/manifest.json), [second D observation](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-2/manifest.json).
+
+Four serial 30-second comparisons reproduced and isolated the render cost. Default measured 8.4437 / 13.7108 ms; bloom off measured 4.2161 / 4.8620; shadows off measured 7.2425 / 9.8807; half-dimension bloom targets measured 6.2030 / 9.2791. The half-dimension candidate preserved the look in the captured comparison, but the second full gate still measured 8.1408 / 13.0804 despite confirming the intended 360 × 225 bright target. D therefore applies Michou's explicit budget fallback: bloom is off by default on nonphone profiles, with the retuned effect retained behind `?bloom=1`. That opt-in uses half-dimension targets; `?bloom=1&bloomScale=1` restores the former full targets. Neither opt-in is certified within the default budget. Copper, glass, soft shadows, state-light pools, volumes and the full-resolution scene remain; the phone keeps its original bloom path. The discarded half-target default scored 2 × 0.2 = 0.4; the final switch is determined by the hard budget rule. [Comparison evidence](../../../logs/scratch/design-review/cdh-0033/part-d-perf/ablation-1/manifest.json).
+
+## Attended Safari stop and exact resume point
+
+Safari 26.6.2 successfully starts through safaridriver, but its document remains hidden and unfocused, with 0 frames and 0 composer calls. A diagnostic retry activates Safari and retains the same 3-second frame bound; it records 0 frames after 3.195 seconds. The read-only OS check reports both IOConsoleLocked and CGSSessionScreenIsLocked true. The source loads, but Safari render, contrast, keyboard and native-click verification remain unverified. [Safari evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-smoke-2/manifest.json), [lock-state evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-smoke-2/lock-state.json).
+
+This is Michou's explicit attended-stop condition. The implementation and standing tests are committed as D; the handoff and queue row 21 stay open. After Michou unlocks the Mac, resume from the design worktree with the unchanged source hash below:
+
+```sh
+node logs/scratch/design-review/cdh-0033/implementation-verify/safari-run.mjs D-safari-resume-1 --screens-required
+```
+
+That command runs the full Safari behaviour, 21 native room clicks, 12 native control clicks and the contrast/screen sweep. A successful pass completes the remaining verification, after which the report and README can record the result and row 21 can be closed in a pathspec closeout commit. Cowork's native pass and Michou's look follow. No other work is taken.
+
 ## Measurements and remaining increments
 
-Parts A, B and C pass their served acceptance; A and B are committed as `7274997` and `f5e514e`. D will commit the standing station tests. The row remains open. Safari runs after D.
+Parts A, B and C pass their served acceptance, committed as `7274997`, `f5e514e` and `8367014`. D's full repository gate passes. Safari is the remaining final verification; the row remains open until it completes.
 
 | Increment | 1440 GPU mean / P95, ms | 400 GPU mean / P95, ms | Paired 9c360af at 400, ms | Evidence |
 | --- | ---: | ---: | ---: | --- |
 | A render | 6.7629 / 10.4348 | 1.6999 / 1.9636 | 2.1138 / 2.4239 | [57 checks](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/A-final-1/manifest.json) |
 | B inhabit | 6.4516 / 9.9430 | 1.7465 / 2.0116 | 2.1063 / 2.4283 | [B observations](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/B-full-1/manifest.json) |
 | C logic windows | 7.5117 / 10.1363 | 1.5516 / 1.9138 | 1.9970 / 2.3753 | [C observations](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/manifest.json) |
+| D final default | 4.1175 / 4.7714 | 1.6420 / 1.8978 | 2.1241 / 2.3886 | [119 observations](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/manifest.json) |
 
 A has 1,801 GPU samples per case. RAF mean is 16.6660 ms at both sizes; P95 is 16.7000 ms at 1440 and 16.8000 ms at 400. All 16 contrast cases pass across 1,314 measured text nodes, minimum 4.59258:1, with 0 unmeasured painted nodes. Chip overlaps are 0 / 0 / 0 at 400 / 800 / 1440 in both motion preferences, and all boxes fit 215 × 57 px. All 54 focus stops and Enter, Esc, a, c, p, r and 1–7 pass. All 6 calm comparisons differ by 0 pixels and make 0 stage render calls; the 6 reduced-motion deck/follow pairs differ by 0 pixels over 4 seconds. Page errors and external requests are 0; no new request occurs during the 30-second replay samples. Screens are absent in A and become required in C.
 
@@ -71,6 +96,8 @@ B's repository gate passes: 489 tests, 10 deselected, Ruff and formatting clean,
 C's repository gate passes: 489 tests, 10 deselected, Ruff and formatting clean, 0 blocking lint findings, 147 advisory and 6 cosmetic. [Gate log](../../../logs/scratch/design-review/cdh-0033/part-c-gate.log). Its unchanged source also passes 54 focus observations, all 12 chip cases, all 6 exact calm comparisons, all 6 four-second reduced-motion comparisons, the crew/prop observations and all 5 screen-interaction paths. Both frozen choreography and frozen screen diagnostics match exactly. Page errors and external requests are 0.
 
 C's final contrast sweep passes all 34 cases: 16 base, 14 followed screens and 4 compact screen views. It measures 2,901 text nodes, including 190 screen observations, at a minimum 4.59258:1, with 0 failed or unmeasured painted nodes. All 14 followed-room coverage records pass. [Final contrast evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-contrast-final-1/manifest.json). This sweep replaces the contrast portion of C-full-1, whose only failures were the 2 phone-pane whitespace slivers described below; the source SHA-256 is identical across both runs. The full run supplies the GPU and behavioural evidence, and the final sweep supplies the corrected contrast evidence.
+
+D's final repository gate passes: **500 tests, 10 deselected, 0 blocking lint**, 147 advisory and 6 cosmetic; Ruff and formatting are clean. [Gate log](../../../logs/scratch/design-review/cdh-0033/part-d-gate-3.log). The standing test's 119 observations pass in one session, with 1,801 GPU samples per timing case, 0 invalid/pending queries, 0 page errors and 0 external requests. All 34 contrast cases measure 2,901 text nodes, including 190 screen observations, at minimum 4.59258:1, with 0 failed or unmeasured painted nodes and all 14 screen coverage checks complete. The 12 chip cases, 54 focus observations, 6 complete focus inventories, 6 exact calm comparisons, 6 four-second reduced-motion comparisons, crew/prop observations and 5 screen interactions pass. Source and test hashes below identify the delivered default. Evidence copies retain captures, manifests and fixture HTML, excluding browser profiles.
 
 GPU timings use Chromium on Metal, DPR 1, 30 seconds at replay ×2, with disjoint timer queries around the complete WebGL composer. They exclude CSS composition; RAF timing is recorded separately. Each phone comparison measures `9c360af` immediately before the candidate in the same isolated browser. There is no tolerance added to the phone comparison. Contrast uses the established composited glyph measurement, at DPR 2, with every unmeasured painted element treated as a failure.
 
@@ -104,9 +131,24 @@ B source SHA-256 is 1cafd3a4e278a53f87ae262239a99babd72572599a80bbe37df5b4b13a2a
 
 C source SHA-256 is 41ec37acba5fafcc38aa5e65908b8d0b85485fe23406cc5f065c574620c05ce8. Its 1440 deck capture hashes to d6a2dd4f45034474dc89d12bfec4244c5c4f40ee7dc3af1048717214c12aec63; its 400 deck capture hashes to 4a70432b9b4277879a08c740c0409118170c357a274daa7f13e9707f573af062. Calm retains the identical 1440 and 400 hashes listed for A.
 
-| Current capture | Before, 9c360af | After C |
+| Intermediate C capture | Before, 9c360af | After C |
 | --- | --- | --- |
 | 1440 × 900 deck | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/baseline/1440-deck.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/candidate/1440-deck.png) |
 | 400 × 700 deck | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/baseline/400-deck.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/candidate/400-deck.png) |
 | 1440 × 900 calm | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/baseline/1440-calm.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/candidate/1440-calm.png) |
 | 400 × 700 calm | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/baseline/400-calm.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/C-full-1/candidate/400-calm.png) |
+
+| D delivered code | SHA-256 |
+| --- | --- |
+| Station source, measured bloom fallback | fd589365aae27cd40db0fe56b17810dec778ad77c97fb75857512614befeba5b |
+| Station test module | 6abf881154d3a5d84be91df6731d561da1530ca4feac718370410d4fcb36659d |
+| Precision test retained from A | d4a34eeb0280f9090d6c0779dcf677e60e318f9fcc401d3956ba1030e89c249c |
+
+| Final capture | Before, 9c360af | After D |
+| --- | --- | --- |
+| 1440 × 900 deck | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/baseline/1440-deck.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/candidate/1440-deck.png) |
+| 400 × 700 deck | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/baseline/400-deck.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/candidate/400-deck.png) |
+| 1440 × 900 calm | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/baseline/1440-calm.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/candidate/1440-calm.png) |
+| 400 × 700 calm | [Before](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/baseline/400-calm.png) | [After](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/candidate/400-calm.png) |
+
+Final 1440 deck hashes are 50b9be902bf8b225ecef8e2f18f564e613af4ea303340d9494fcdbc80fb84192 before and 378334aa9075d9a64838042ba7a3c5bfda3c36151c462b7e9f4d16ca47272940 after. Final 400 deck hashes are a0ad6dc3109202befea68c2130f8a4f66164ea224f163e2845ce8d6eab65185f before and 7a1ca291e7fd9a488fa7a8f92222b825e61d41f2efe1462c30f29b558b074c0a after. Both calm pairs retain the identical hashes listed for A. The final [Workshop follow capture](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-gate-3/contrast/screen-2-visual.png) shows the crew at their benches with the rows beside the unchanged pane; its hash is in the manifest.
