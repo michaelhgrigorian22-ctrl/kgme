@@ -9,12 +9,12 @@ tier: 2
 status: final
 handoff: CDH-0033
 period: "2026-10-28/2026-10-29"
-reviewed_sha: 8367014
+reviewed_sha: c045e01
 ---
 
 # CDH-0033: inside the ship
 
-The 4 ordered increments, A through D, are built and pass the Chromium/repository gate: 500 tests and 0 blocking lint. The final default measures 4.1175 ms GPU mean / 4.7714 ms P95 at 1440; the phone is below its paired baseline. Desktop bloom and follow depth of field are off by default behind the documented flags. **Attended stop: Safari cannot render while the Mac is locked; row 21 remains open.** Cowork's native pass and Michou's look remain pending.
+The 4 ordered increments, A through D, are built and pass the Chromium/repository gate: 500 tests and 0 blocking lint. The final default measures 4.1175 ms GPU mean / 4.7714 ms P95 at 1440; the phone is below its paired baseline. Desktop bloom and follow depth of field are off by default behind the documented flags. The attended Safari resume passes all 34 contrast cases and 14 screen-coverage checks on the unchanged source. **Attended stop, 2026-10-29T12:48:00-07:00: the Mac is locked again; the complete Safari behavioral pass and row 21 remain open.** Cowork's native pass and Michou's look remain pending.
 
 Michou selected direction 1 at 23:00, recorded in `604c63d` with score 4 × 0.8 = 3.2 and tally 11 of 11. The governing GPU limits are 10 ms mean and 12 ms P95 at 1440 × 900, with the 400 × 700 profile no worse than `9c360af`. The earlier handoff's geometry restriction and frame-budget wording are superseded by that direct ruling. Direction 2 remains a future row, “the approach”; direction 3 is recorded and not built.
 
@@ -62,17 +62,29 @@ The first D gate caught a desktop GPU tail failure on C's unchanged source: 7.95
 
 Four serial 30-second comparisons reproduced and isolated the render cost. Default measured 8.4437 / 13.7108 ms; bloom off measured 4.2161 / 4.8620; shadows off measured 7.2425 / 9.8807; half-dimension bloom targets measured 6.2030 / 9.2791. The half-dimension candidate preserved the look in the captured comparison, but the second full gate still measured 8.1408 / 13.0804 despite confirming the intended 360 × 225 bright target. D therefore applies Michou's explicit budget fallback: bloom is off by default on nonphone profiles, with the retuned effect retained behind `?bloom=1`. That opt-in uses half-dimension targets; `?bloom=1&bloomScale=1` restores the former full targets. Neither opt-in is certified within the default budget. Copper, glass, soft shadows, state-light pools, volumes and the full-resolution scene remain; the phone keeps its original bloom path. The discarded half-target default scored 2 × 0.2 = 0.4; the final switch is determined by the hard budget rule. [Comparison evidence](../../../logs/scratch/design-review/cdh-0033/part-d-perf/ablation-1/manifest.json).
 
-## Attended Safari stop and exact resume point
+## Safari resume and remaining attended check
 
-Safari 26.6.2 successfully starts through safaridriver, but its document remains hidden and unfocused, with 0 frames and 0 composer calls. A diagnostic retry activates Safari and retains the same 3-second frame bound; it records 0 frames after 3.195 seconds. The read-only OS check reports both IOConsoleLocked and CGSSessionScreenIsLocked true. The source loads, but Safari render, contrast, keyboard and native-click verification remain unverified. [Safari evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-smoke-2/manifest.json), [lock-state evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-smoke-2/lock-state.json).
+At the 02:25 checkpoint, Safari 26.6.2 successfully starts through safaridriver, but its document remains hidden and unfocused, with 0 frames and 0 composer calls. A diagnostic retry activates Safari and retains the same 3-second frame bound; it records 0 frames after 3.195 seconds. The read-only OS check reports both IOConsoleLocked and CGSSessionScreenIsLocked true. The source loads, but Safari render, contrast, keyboard and native-click verification remain unverified at that checkpoint. [Safari evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-smoke-2/manifest.json), [lock-state evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-smoke-2/lock-state.json).
 
-This is Michou's explicit attended-stop condition. The implementation and standing tests are committed as D; the handoff and queue row 21 stay open. After Michou unlocks the Mac, resume from the design worktree with the unchanged source hash below:
+The first resumed command found 2 harness problems. Plain Tab did not traverse Safari's controls under the user's existing keyboard preference; native Option-Tab does. Safari's iframe-element screenshot also omitted or displaced CSS3D pixels despite correct DOM bounds. Six CSS-property probes and a projection-equivalent coordinate probe made no production change. A paired capture of the unchanged page then showed the Workshop rows correctly in the full-window screenshot and absent from the iframe-element screenshot. The adapter now crops the full-window sRGB capture at exact device-pixel bounds, verifies every copied pixel and retains the original window capture. It does not resize, reconstruct or substitute screen content. [Paired capture evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-capture-probe-1/manifest.json), [actual Workshop window](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-capture-probe-1/workshop-window-crop.png).
+
+With that capture correction, Safari 26.6.2 passes all 34 contrast cases: 16 base, 4 compact and 14 followed-screen cases. It measures 2,907 text nodes, including 190 screen observations, with minimum 4.54877:1, 0 failed or unmeasured painted nodes, all 14 complete screen-coverage records, 0 errors and 0 warnings. The source hash remains the delivered D hash. [Safari contrast evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-resume-2/manifest.json). That run is **FAIL overall**, because behavior and native clicks did not complete successfully; its contrast result is not a whole-row pass.
+
+The first resume passed 21 native room clicks and 12 control clicks across 3 sizes, with 0 errors. Subsequent focus instrumentation found a visible but unfocused document: `:focus-visible` was false while native Tab traversal still moved the active element. The adapter now raises the actual station window, uses native Option-Tab and checks visible focus before input and capture. A focused probe passes all 9 controls at 400, and a fresh reduced-motion page at 1440 changes 0 pixels over 4 seconds. These probes do not replace the required 54-stop and complete reduced-motion pass. The earlier full behavioral attempt also recorded 27,756 changed pixels in its 1440 reduced pair; that observation remains unresolved by a complete rerun. [Focus and still-frame probe](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-motion-probe-2/manifest.json).
+
+The final rerun stopped during initialization with a hidden document and 0 or 1 frame within the 3-second bound. The read-only OS check again reports IOConsoleLocked true. No station source or standing test changed during this resume, and no browser preference was changed. [Final attended stop](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-resume-3/manifest.json), [lock evidence](../../../logs/scratch/design-review/cdh-0033/implementation-verify/runs/D-safari-resume-3/lock-state.json).
+
+This is Michou's explicit attended-stop condition. A, B, C and D are committed as `7274997`, `f5e514e`, `8367014` and `c045e01`; the handoff and queue row 21 stay open. After Michou unlocks the Mac, resume from the design worktree with the unchanged source hash below:
 
 ```sh
-node logs/scratch/design-review/cdh-0033/implementation-verify/safari-run.mjs D-safari-resume-1 --screens-required
+node logs/scratch/design-review/cdh-0033/implementation-verify/safari-run.mjs D-safari-resume-4 --screens-required
 ```
 
-That command runs the full Safari behaviour, 21 native room clicks, 12 native control clicks and the contrast/screen sweep. A successful pass completes the remaining verification, after which the report and README can record the result and row 21 can be closed in a pathspec closeout commit. Cowork's native pass and Michou's look follow. No other work is taken.
+That command repeats the complete Safari behavior, 21 native room clicks, 12 native control clicks and contrast/screen sweep. The 54 focus stops, all calm/baseline comparisons and all reduced-motion pairs must pass together before row 21 closes. A successful pass completes the remaining verification, after which the report and README can record the result and row 21 can be closed in a pathspec closeout commit. Cowork's native pass and Michou's look follow. No other work is taken.
+
+The scratch resume adapter hashes are 44c16a59841865da42644209f499f34480f6f98f38580dfd5a99f1441418a8f6 for safari-lib.mjs, 05d836db1a39b1926d723211c6c0d2c49acb8a8a9eefbe26c5ae358f33c92f49 for safari-run.mjs and 627e5a302e27b512cfe062fde42d7549f964ab77b6e9424fd4d977fb9fae25d8 for safari-png-crop.mjs. The native capture and focus corrections are verification mechanics, with 0 visual decisions or production changes.
+
+This checkpoint changes only the report and design README. Its 19 coherence tests pass, git diff whitespace checks pass, and lint reports 0 blocking, 147 advisory and 6 cosmetic findings. The unchanged code retains D's 500-test repository gate; no further served check ran after the locked-Mac stop. [Checkpoint lint](../../../logs/scratch/design-review/cdh-0033/safari-resume-doc-lint.log).
 
 ## Measurements and remaining increments
 
