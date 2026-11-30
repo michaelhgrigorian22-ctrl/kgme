@@ -79,6 +79,24 @@ def read_checkout(main: Path) -> Checkout:
     )
 
 
+def read_vendor_link(main: Path, where: Path) -> Path | None:
+    """Effect: the resolved `<main>/logs/scratch/vendor` for the trial at `where` to link, or
+    None (HANDOFF-0104). The boundary is fixed lexically: only `main` is resolved, so a
+    symlinked `logs` or `scratch` cannot move it along with the candidate. A path only when the
+    candidate is not a symlink, is a directory, resolves strictly inside the boundary, and the
+    trial has no `logs/scratch/vendor` yet (AUDIT-0194 F2)."""
+    boundary = main.resolve() / "logs" / "scratch"
+    candidate = boundary / "vendor"
+    if candidate.is_symlink() or not candidate.is_dir():
+        return None
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(boundary) or resolved == boundary:
+        return None
+    if os.path.lexists(where / "logs/scratch/vendor"):
+        return None
+    return resolved
+
+
 def run_trial(
     main: Path, track_sha: str, trunk_sha: str, check: tuple[str, ...], message: str = ""
 ) -> tuple[bool, list[str], str]:
@@ -115,6 +133,12 @@ def run_trial(
         changed = [p for p in listed.stdout.split("\0") if p]
         run_git(["fetch", "--quiet", "--no-tags", str(where), f"HEAD:{TRIAL_REF}"], main)
         run_git(["config", "core.hooksPath", "control/git-hooks"], where)
+        # the clone never has the ignored three.js folder; it borrows main's (HANDOFF-0104)
+        vendor = read_vendor_link(main, where)
+        if vendor is not None:
+            (where / "logs" / "scratch").mkdir(parents=True, exist_ok=True)
+            (where / "logs" / "scratch" / "vendor").symlink_to(vendor, target_is_directory=True)
+        linked = "vendor linked; " if vendor is not None else ""
         # the hook's `uv run` exports its own environment; the trial uses the clone's
         env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
         ran = subprocess.run(
@@ -134,10 +158,10 @@ def run_trial(
             return (
                 False,
                 changed,
-                f"{' '.join(check)} exited {ran.returncode}: {first[:140]}; "
+                f"{linked}{' '.join(check)} exited {ran.returncode}: {first[:140]}; "
                 f"{len(failed)} failing line(s); full output {log.relative_to(main)}",
             )
-        return True, changed, f"{' '.join(check)} green on the trial merge"
+        return True, changed, f"{linked}{' '.join(check)} green on the trial merge"
     finally:
         shutil.rmtree(where.parent, ignore_errors=True)
 
