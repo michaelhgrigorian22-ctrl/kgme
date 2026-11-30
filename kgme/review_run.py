@@ -145,7 +145,8 @@ def run_cycle(
     rulings_seen: tuple[str, ...] | None = None,
     contract: str = "",
 ) -> int:
-    """One cycle. Returns the exit code; prints one line, or the escalation packet on a halt.
+    """One cycle. Returns the exit code; prints the verdict line (on a BLOCK followed by the
+    audit's findings table, HANDOFF-0103), then the escalation packet on a halt.
     `contract` is a crew task's own terms (its Outputs, acceptance check and description),
     put before the prompt so a task's diff is judged against the task, and the handoff's
     whole What and Acceptance test at integration (HANDOFF-0048, review cycle 2 F20)."""
@@ -288,6 +289,8 @@ def run_cycle(
                 places.dirs,
             )
     print(f"{verdict_word}: {review_io.shown(audit_path, places.root)}")
+    if verdict_word == "BLOCK":  # the builder cannot read the main checkout's audit (0103)
+        print((review_parse.section(audit_body, "Findings") or "").strip())
     state = review.loop_state(review_io.read_handoff_events(handoff, places.dirs))
     if not state.halt:
         return 0 if verdict_word == "PASS" else 1
