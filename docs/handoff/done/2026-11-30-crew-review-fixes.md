@@ -5,7 +5,9 @@ created: 2026-11-30T10:45:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-11-30T11:04:18-08:00
+report: docs/audit/AUDIT-0199-crew-review-fixes.md
 depends_on: []
 ---
 
