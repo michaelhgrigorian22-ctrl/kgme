@@ -5,7 +5,7 @@ created: 2026-11-27T14:35:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: superseded
 depends_on: []
 ---
 
