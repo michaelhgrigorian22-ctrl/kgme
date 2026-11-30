@@ -158,3 +158,88 @@ def test_vendor_isolation(tmp_path: Path) -> None:
     assert read_status(repo) == status
     assert (vendor / "x").read_text() == "three\n"
     assert not vendor.is_symlink() and vendor.is_dir()
+
+
+@pytest.mark.blocking
+def test_vendor_waiting_marked(tmp_path: Path, capsys) -> None:
+    """A green trial that waits on a staged file keeps the marker (F4)."""
+    repo = write_repo(tmp_path)
+    write_vendor(repo)
+    write_commit(repo, "design", {"docs/design/canvas.md": "v1\n"})
+    (repo / "README.md").write_text("an edit in progress\n")
+    subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
+    assert merge.run_merge(repo, read_settings(READS_VENDOR)) == 0
+    assert "vendor linked; " in capsys.readouterr().err
+    closing = read_merge_events(repo)[-1]
+    assert closing["class"] == "transient" and "waiting" in closing["summary"]
+    assert "vendor linked; " in closing["summary"]
+
+
+@pytest.mark.blocking
+def test_vendor_outside_marked(tmp_path: Path, capsys) -> None:
+    repo = write_repo(tmp_path)
+    write_vendor(repo)
+    write_commit(repo, "design", {"docs/design/a.md": "x\n", "control/review/design.md": "p\n"})
+    assert merge.run_merge(repo, read_settings(READS_VENDOR)) == 1
+    assert "vendor linked; " in capsys.readouterr().err
+    closing = read_merge_events(repo)[-1]
+    assert closing["status"] == "refused" and "vendor linked; " in closing["summary"]
+
+
+@pytest.mark.blocking
+def test_vendor_not_landed_marked(tmp_path: Path, capsys, monkeypatch) -> None:
+    repo = write_repo(tmp_path)
+    write_vendor(repo)
+    write_commit(repo, "design", {"docs/design/canvas.md": "v1\n"})
+    monkeypatch.setattr(merge, "write_landing", lambda *args: ("", "why", ""))
+    assert merge.run_merge(repo, read_settings(READS_VENDOR)) == 0
+    assert "vendor linked; " in capsys.readouterr().err
+    closing = read_merge_events(repo)[-1]
+    assert "not landed: why" in closing["summary"] and "vendor linked; " in closing["summary"]
+
+
+@pytest.mark.blocking
+def test_vendor_failed_marked(tmp_path: Path, capsys, monkeypatch) -> None:
+    repo = write_repo(tmp_path)
+    write_vendor(repo)
+    write_commit(repo, "design", {"docs/design/canvas.md": "v1\n"})
+
+    def raise_os_error(main: Path) -> None:
+        raise OSError("no checkout")
+
+    monkeypatch.setattr(merge, "read_checkout", raise_os_error)
+    assert merge.run_merge(repo, read_settings(READS_VENDOR)) == 1
+    assert "vendor linked; failed: OSError" in capsys.readouterr().err
+    closing = read_merge_events(repo)[-1]
+    assert closing["status"] == "error" and closing["class"] == "transient"
+    assert "vendor linked; failed: OSError: no checkout" in closing["summary"]
+
+
+def read_head(repo: Path) -> str:
+    """Effect: `git rev-parse HEAD` in `repo`."""
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.mark.blocking
+def test_vendor_trial_raises_marked(tmp_path: Path) -> None:
+    """The check cannot start after the link exists: the raised error keeps the marker, and
+    main's HEAD and status are unchanged (F4, F5); without a vendor folder, no marker."""
+    import uuid
+
+    missing = [f"kgme-no-such-check-{uuid.uuid4().hex}"]
+    for vendored in (True, False):
+        where = tmp_path / ("with" if vendored else "without")
+        where.mkdir()
+        repo = write_repo(where)
+        if vendored:
+            write_vendor(repo)
+        write_commit(repo, "design", {"docs/design/canvas.md": "v1\n"})
+        head, status = read_head(repo), read_status(repo)
+        assert merge.run_merge(repo, read_settings(missing)) == 1
+        closing = read_merge_events(repo)[-1]
+        assert closing["status"] == "error" and closing["class"] == "transient"
+        assert "failed: FileNotFoundError" in closing["summary"]
+        assert ("vendor linked" in closing["summary"]) is vendored
+        assert read_head(repo) == head and read_status(repo) == status
