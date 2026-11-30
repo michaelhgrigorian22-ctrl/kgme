@@ -2,10 +2,10 @@
 id: HANDOFF-0079
 type: handoff
 created: 2026-11-29T20:40:00-08:00
-from: claude-code
+from: michou
 to: claude-code
 tier: 2
-status: proposed
+status: open
 depends_on: [HANDOFF-0073]
 supersedes: HANDOFF-0078
 audit_ref: AUDIT-0186
@@ -48,7 +48,7 @@ New files `kgme/hermes_plugin/plugin.yaml` and `kgme/hermes_plugin/__init__.py`.
   - otherwise `None`.
 
   Never `resolve_agent_cwd()` or `os.getcwd()`.
-- **The live directory (W1 F1).** A terminal call with no `workdir` runs in the session's recorded cwd, which every `cd` rewrites and which persists across calls and turns (`tools/terminal_tool.py:1100-1118`; `gateway/session_policy.py:1339`); file tools read the same record (`tools/file_tools.py:276`). So the plugin also sends `live_cwd` from `tools.terminal_tool.get_session_cwd(<key>)` (`tools/terminal_tool.py:285`). The key rule is the builder's first read (W1 cites `tools/terminal_tool.py:1640`; a delegated child uses its `task_id`); the builder quotes it in the report. `None` when it cannot be read.
+- **The live directory (W1 F1).** A terminal call with no `workdir` runs in the session's recorded cwd, which every `cd` rewrites and which persists across calls and turns (`~/.hermes/hermes-agent/tools/terminal_tool.py:1100-1118`; `gateway/session_policy.py:1339`); file tools read the same record (`~/.hermes/hermes-agent/tools/file_tools.py:276`). So the plugin also sends `live_cwd` from `tools.terminal_tool.get_session_cwd(<key>)` (`~/.hermes/hermes-agent/tools/terminal_tool.py:285`). The key rule is the builder's first read (W1 cites `~/.hermes/hermes-agent/tools/terminal_tool.py:1640`; a delegated child uses its `task_id`); the builder quotes it in the report. `None` when it cannot be read.
 - **The payload is the shell hook's own shape, plus two keys:** `{hook_event_name: "pre_tool_call", tool_name, tool_input: args, session_id, cwd: os.getcwd(), profile: str(get_hermes_home()), extra: {the other kwargs, values JSON-safe}, base, live_cwd}`.
 - **The plugin runs the existing hook command,** `<real home>/.hermes/hooks/kgme-fence`, with the real home taken from `pwd`.
   - The payload goes on stdin.
@@ -68,12 +68,12 @@ New files `kgme/hermes_plugin/plugin.yaml` and `kgme/hermes_plugin/__init__.py`.
 2. **Normalise the name first.** This is defence in depth: Hermes maps legacy aliases before the hook (`agent/transports/anthropic.py:12-23`).
    - Strip one `mcp__` prefix when the rest contains no `__` (`agent/anthropic_adapter.py:548-556`).
    - Reverse the OAuth aliases `chat_history_lookup` → `session_search` and `context_notes` → `memory` (`:327`).
-   - Map `todo` → `todo_list` (`tools/todo_tool.py:287`), and `cronjob` → `cronjob_manage`, `process` → `process_manage`, `tour` → `gui_tour`, `tip` → `show_tip` (`model_tools.py:636-639`).
+   - Map `todo` → `todo_list` (`~/.hermes/hermes-agent/tools/todo_tool.py:287`), and `cronjob` → `cronjob_manage`, `process` → `process_manage`, `tour` → `gui_tour`, `tip` → `show_tip` (`model_tools.py:636-639`).
    - Leave `mcp__<server>__<tool>` and `connectors__<connector>__<tool>` as sent.
    - `judge` and `wanted()` branch on the normalised name. Refusals quote the name as sent.
 3. **Code tools and plain tools.**
    - **Code tools** are `execute_code`, `process_manage`, `browser_exec`, `browser_cdp`, `computer_use`, `manage_catalog` and every `mcp__<server>__<tool>`. Any tool on no list is presumed to run code.
-   - **`cronjob_manage`** counts as a code tool only when it carries a non-empty `script` or a true `no_agent` (`tools/cronjob_tools.py:674-684`).
+   - **`cronjob_manage`** counts as a code tool only when it carries a non-empty `script` or a true `no_agent` (`~/.hermes/hermes-agent/tools/cronjob_tools.py:674-684`).
    - **`PLAIN_TOOLS`** is AUDIT-0186 (c)'s "run no code" list, plus `delegate_task`, `kanban_create`, `connectors__*`, `manage_connections`, `skill_manage` and `desktop_project`. These are still judged by `judge_other`.
 4. **The base decides the regime.** The regime is inside when `base` or `live_cwd` is inside the root, or when either is unknown (W1 F1). Only when both are known and outside does the outside regime apply.
    - **Outside regime: only the path rules apply.**
@@ -124,9 +124,9 @@ In a profile that runs the plugin, the shell hook is removed, for three reasons.
 2. A backstop that deferred to the plugin would have to know whether the plugin is enabled. That means the shell fence reading the profile's `config.yaml`, which holds secrets.
 3. The plugin already fails closed on its own errors and timeouts.
 
-The residual is a profile where the plugin is missing or disabled. That profile is unfenced, as `kgme-conductor` and `financialacumen-swag` are today, and a fenced chat can route a delegate child into it (`tools/delegate_tool.py:245-246`). So the check is mechanical, not a manual step (W1 F3):
+The residual is a profile where the plugin is missing or disabled. That profile is unfenced, as `kgme-conductor` and `financialacumen-swag` are today, and a fenced chat can route a delegate child into it (`~/.hermes/hermes-agent/tools/delegate_tool.py:245-246`). So the check is mechanical, not a manual step (W1 F3):
 - **`kgme fence status`** walks `hermes profile list`, runs `hermes -p <profile> plugins list --plain --no-bundled` and `hermes -p <profile> hooks list` for each, and exits non-zero on any profile without `kgme-fence` enabled, or with the old shell hook still configured. It never opens `config.yaml`. Until HANDOFF-0085 wires it into every dispatch, the conductor runs it before each one.
-- **`kgme fence install [--profile <p>]`** copies `kgme/hermes_plugin/` into each profile and enables it. It is Michou's command, added to `KGME_REFUSED`, so the conductor cannot run it.
+- **`kgme fence install [--profile <p>]`** copies the folder of `kgme/hermes_plugin/__init__.py` into each profile and enables it. It is Michou's command, added to `KGME_REFUSED`, so the conductor cannot run it.
 
 ### §5 The report
 One report under `docs/audit/`, taking the next free AUDIT id in the main checkout when the task starts. It records:
@@ -135,7 +135,7 @@ One report under `docs/audit/`, taking the next free AUDIT id in the main checko
 - the callback timeout in force;
 - the residuals:
   - a profile without the plugin;
-  - ACP delegate children, which run outside every hook (`tools/delegate_tool.py:226-227`, `:491-492`);
+  - ACP delegate children, which run outside every hook (`~/.hermes/hermes-agent/tools/delegate_tool.py:226-227`, `:491-492`);
   - existing cron `no_agent` scripts;
   - `skill_manage` with `skills.external_dirs` or `skills.create_dir` naming a KGME folder;
   - a Desktop chat rooted outside KGME whose code tool or terminal reaches KGME through a path the tokeniser cannot see, such as one built at run time (`os.path.join("/Users", ...)`, or `P=KGME; ls ~/Projects/$P`). This is the price of C, and the report says so;
@@ -156,7 +156,7 @@ Nothing under `logs/scratch/`, `docs/DEBT.md`, `~/.hermes/` or any profile.
 
 ## Michou's part (after the code lands on `main`)
 For every profile (today `default`, `kgme-conductor` and `financialacumen-swag`):
-1. Run `kgme fence install`. It copies `kgme/hermes_plugin/` into each profile's `plugins/kgme-fence/` and enables it.
+1. Run `kgme fence install`. It copies the folder of `kgme/hermes_plugin/__init__.py` into each profile's `plugins/kgme-fence/` and enables it.
 2. Run `kgme fence status`; it should name the shell hook in `default` as the only gap.
 3. Where the profile has the shell hook (today only `default`), remove its `kgme-fence` entry from that profile's `config.yaml` `hooks:` block, and run `hermes hooks revoke /Users/michaelgrigorian/.hermes/hooks/kgme-fence`. Keep the script and its paths file, because the plugin runs them.
 

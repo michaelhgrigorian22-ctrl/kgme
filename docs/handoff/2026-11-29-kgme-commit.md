@@ -2,10 +2,10 @@
 id: HANDOFF-0102
 type: handoff
 created: 2026-11-29T22:10:00-08:00
-from: claude-code
+from: michou
 to: claude-code
 tier: 2
-status: proposed
+status: open
 depends_on: []
 ---
 
@@ -41,7 +41,7 @@ Each case runs in a fixture repository with its own fake upstream.
 - **`BLOCK` cases, each with its reason and an unchanged tree:**
   - a path under `kgme/`;
   - `logs/ledger/2026-11.jsonl`;
-  - `docs/plans/x.md`;
+  - a new file under `docs/plans/`;
   - a file at the top of `docs/handoff/`;
   - an edit to an ADR whose committed status is `accepted`;
   - a proposal with `from: michou`;
