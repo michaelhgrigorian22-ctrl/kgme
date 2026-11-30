@@ -98,14 +98,21 @@ def read_vendor_link(main: Path, where: Path) -> Path | None:
 
 
 def run_trial(
-    main: Path, track_sha: str, trunk_sha: str, check: tuple[str, ...], message: str = ""
+    main: Path,
+    track_sha: str,
+    trunk_sha: str,
+    check: tuple[str, ...],
+    message: str = "",
+    seen: dict | None = None,
 ) -> tuple[bool, list[str], str]:
     """Effect: the merge and the check in a temporary local clone detached at `trunk_sha`,
     removed however it ends. A clone, not a worktree: a worktree's hooks and ledger resolve to
     the main checkout (HANDOFF-0047), so tests that need their own checkout fail there and the
     trial's events would land in the main checkout's streams (found on the first dry run,
     2026-10-21). Returns (green, the paths the merge changes, a line on the result). The trial's
-    merge runs no hook; the check runs with `core.hooksPath` set as `make setup` sets it."""
+    merge runs no hook; the check runs with `core.hooksPath` set as `make setup` sets it.
+    `seen`, when given, gets `vendor` set the moment the link exists, so a later raise cannot
+    erase it (HANDOFF-0104 F4, F6)."""
     where = Path(tempfile.mkdtemp(prefix="kgme-merge-")) / "trial"
     try:
         run_git(["clone", "--quiet", "--shared", "--no-checkout", str(main), str(where)], main)
@@ -138,6 +145,8 @@ def run_trial(
         if vendor is not None:
             (where / "logs" / "scratch").mkdir(parents=True, exist_ok=True)
             (where / "logs" / "scratch" / "vendor").symlink_to(vendor, target_is_directory=True)
+            if seen is not None:
+                seen["vendor"] = True
         linked = "vendor linked; " if vendor is not None else ""
         # the hook's `uv run` exports its own environment; the trial uses the clone's
         env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
@@ -345,10 +354,17 @@ def run_attempt(
             )
             ledger.append(closing, dirs)
 
+    # the trial records the link here as it makes it, so an outcome written after a raise
+    # still says so; lines that carry `result` have the marker already (HANDOFF-0104 F4, F6)
+    seen: dict = {}
+
+    def mark() -> str:
+        return "vendor linked; " if seen.get("vendor") else ""
+
     try:
         check = tuple(settings.get("tracks", {}).get(track, {}).get("check", CHECK))
         message = f"merge: {track} {track_sha[:12]} (kgme merge)"
-        green, changed, result = run_trial(main, track_sha, trunk_sha, check, message)
+        green, changed, result = run_trial(main, track_sha, trunk_sha, check, message, seen)
         outside = lane_paths(changed, lanes)
         if not green:
             write_outcome("error", "blocking", f"{what}: trial red: {result}; {TRUNK} untouched")
@@ -357,8 +373,9 @@ def run_attempt(
             write_outcome(
                 "refused",
                 "advisory",
-                f"{what}: trial green, but it changes {len(outside)} path(s) outside the lanes: "
-                f"{', '.join(outside)}; Michou merges it by hand (git merge --no-ff {track})",
+                f"{what}: {mark()}trial green, but it changes {len(outside)} path(s) outside the "
+                f"lanes: {', '.join(outside)}; Michou merges it by hand "
+                f"(git merge --no-ff {track})",
             )
             return 1, False
         if dry_run:
@@ -366,34 +383,40 @@ def run_attempt(
             return 0, False
         checkout = read_checkout(main)
         if checkout.branch == TRUNK and checkout.head != trunk_sha:
-            write_outcome("error", "transient", f"{what}: {TRUNK} moved during the trial; again")
+            write_outcome(
+                "error", "transient", f"{what}: {mark()}{TRUNK} moved during the trial; again"
+            )
             return 0, True
         waiting = is_quiet(checkout, trunk_sha)
         if waiting:
-            write_outcome("error", "transient", f"{what}: trial green; waiting: {waiting}")
+            write_outcome("error", "transient", f"{what}: {mark()}trial green; waiting: {waiting}")
             return 0, False
         # the trial's own merge commit lands, and only on the main it was tried on (cycle 4 F13)
         kept_ref = f"{BLOCKED_REFS}{track_sha[:12]}"
         landed, why, state = write_landing(main, read_sha(main, TRIAL_REF), trunk_sha, kept_ref)
         if state == MOVED:
-            write_outcome("error", "transient", f"{what}: {TRUNK} moved before the landing; again")
+            write_outcome(
+                "error", "transient", f"{what}: {mark()}{TRUNK} moved before the landing; again"
+            )
             return 0, True
         if state == BLOCKED:
             # the essentials first: the ledger clips a summary
             write_outcome(
                 "error",
                 "blocking",
-                f"landing of {track} {track_sha[:12]} blocked, kept at {kept_ref}, nothing "
+                f"landing of {track} {track_sha[:12]} {mark()}blocked, kept at {kept_ref}, nothing "
                 f"reset: {why}; repair by hand: clear a stale refs/heads/{TRUNK}.lock, git "
                 f"switch {TRUNK}, git merge --ff-only {kept_ref}",
             )
             return 1, False
         if why:
-            write_outcome("error", "transient", f"{what}: trial green; not landed: {why}")
+            write_outcome("error", "transient", f"{what}: {mark()}trial green; not landed: {why}")
             return 0, False
         write_outcome("ok", None, f"{what}: merged as {landed[:12]}; {result}")
     except (OSError, subprocess.SubprocessError, ValueError) as error:  # cycle 1 F5
-        write_outcome("error", "transient", f"{what}: failed: {type(error).__name__}: {error}")
+        write_outcome(
+            "error", "transient", f"{what}: {mark()}failed: {type(error).__name__}: {error}"
+        )
         return 1, False
     finally:
         run_git(["update-ref", "-d", TRIAL_REF], main, check=False)
