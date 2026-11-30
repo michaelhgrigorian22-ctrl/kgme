@@ -251,3 +251,12 @@ def test_a_record_split_across_two_polls_is_read_once_whole() -> None:
     assert [(e["kind"], e["key"]) for e in whole] == [(e["kind"], e["key"]) for e in first + second]
     again, state = adapter.events(one + "\n" + two + "\n", "run", None, state)
     assert again == [], "nothing twice"
+
+
+@pytest.mark.blocking
+def test_the_claude_request_says_a_block_carries_its_findings_table() -> None:
+    """HANDOFF-0103 part 1: the audit sits in the main checkout, out of the builder's reach,
+    so a BLOCK prints its findings table and the request tells the builder to work from it."""
+    request = " ".join(ClaudeAdapter().request(TASK, "docs/handoff/x.md", main="/main").split())
+    assert "its output is one line" not in request
+    assert "findings table" in request and "dispositions" in request

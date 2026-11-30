@@ -10,6 +10,7 @@ Side effects: files under `tmp_path` and under `logs/scratch/payloads/test/`; ev
 test streams; never a file under `docs/audit/`.
 """
 
+import dataclasses
 import os
 from pathlib import Path
 
@@ -275,3 +276,39 @@ def test_a_settled_ruling_reaches_a_builder_whole_not_clipped(tmp_path: Path) ->
     assert len(note["summary"]) <= 200 and note["payload_ref"], "clipped, with its payload"
     text = loop.rulings_text(handoff, places)
     assert reason in text and "to execute" in text, text[-300:]
+
+
+@pytest.mark.blocking
+def test_a_block_prints_its_findings_table_and_a_pass_prints_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """HANDOFF-0103 part 1: the audit lands in the main checkout, which a builder's level
+    cannot read, so a BLOCK carries the audit's Findings table on stdout, after its verdict
+    line, unchanged; a PASS stays one line."""
+    from kgme import review_parse
+    from tests.test_review import PASS_TEXT
+
+    def own(where: Path, handoff: str) -> review_io.Places:
+        """`places_for` with its streams under `tmp_path` too."""
+        where.mkdir(exist_ok=True)
+        places = places_for(where, handoff)
+        dirs = ledger.Dirs(where / "ledger", where / "trace", places.dirs.read_only_tools)
+        return dataclasses.replace(places, dirs=dirs)
+
+    monkeypatch.setenv("PATH", fake_codex(tmp_path, SAMPLE))
+    handoff = f"HANDOFF-T{os.getpid()}P"
+    places = own(tmp_path / "block", handoff)
+    capsys.readouterr()
+    assert cycle(handoff, places) == 1
+    lines = capsys.readouterr().out.splitlines()
+    (audit,) = places.audit_dir.glob("AUDIT-*-review-*-cycle-1.md")
+    assert lines[0] == f"BLOCK: {review_io.shown(audit, places.root)}"
+    table = (review_parse.section(audit.read_text(), "Findings") or "").strip().splitlines()
+    rows = [r for r in table if r.startswith("| F")]
+    assert len(rows) == 6, table
+    assert lines[1 : 1 + len(table)] == table, "the table follows the verdict line, unchanged"
+    monkeypatch.setenv("PATH", fake_codex(tmp_path, PASS_TEXT))
+    passing = f"HANDOFF-T{os.getpid()}Q"
+    assert cycle(passing, own(tmp_path / "pass", passing)) == 0
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and out.startswith("PASS: "), out

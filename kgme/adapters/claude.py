@@ -59,8 +59,10 @@ class ClaudeAdapter:
             f"and reports a red one to you. Stage with {adds}; review with `uv run "
             f"--frozen{project} kgme review --handoff {unit(task.handoff, task.name)}`, run "
             f"exactly so, alone, with nothing appended (no redirection, no pipe): only that "
-            f"exact form leaves the sandbox, and its output is one line, PASS or BLOCK with the "
-            f"audit's path; on a BLOCK fix what blocks, write logs/scratch/dispositions.md and "
+            f"exact form leaves the sandbox, and its output is PASS or BLOCK with the audit's "
+            f"path; the audit is outside your workspace, so a BLOCK line is followed by its "
+            f"findings table, the one to fix and to answer in the dispositions; on a BLOCK fix "
+            f"what blocks, write logs/scratch/dispositions.md and "
             f"review again with `--dispositions logs/scratch/dispositions.md`; on PASS commit "
             f"once per path, by pathspec, with {commits}; then stop.\n"
         )

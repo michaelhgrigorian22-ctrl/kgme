@@ -873,9 +873,10 @@ def run_crew(
     head = workspace.read_integration_head(main, handoff)
     majority = max(set(builders), key=builders.count)
     integration_reviewer = other_vendor_reviewer(majority, settings)
-    trunk = run_git(["rev-parse", workspace.TRUNK], main).stdout.strip()
-    patch = run_git(["diff", "--no-renames", trunk, head], main).stdout
-    state["diff"] = read_changed(main, trunk, head)
+    # from the merge base: trunk commits landed during the run are not the crew's (0103)
+    base = run_git(["merge-base", workspace.TRUNK, head], main).stdout.strip()
+    patch = run_git(["diff", "--no-renames", base, head], main).stdout
+    state["diff"] = read_changed(main, base, head)
     checks = [t.acceptance for t in tasks if t.name in done]  # every oracle, again (F11)
     check_ok, accepted, _, line = run_task_trial(main, head, head, checks, "integration gate")
     check_ok = bool(check_ok) and accepted is not False
