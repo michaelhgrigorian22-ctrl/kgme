@@ -56,7 +56,7 @@ button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline-color:var(
 .chip-room:hover,.chip-room.on{border-color:var(--cyan)}
 .chip-room .name{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--text)}
 .chip-room .name b{color:var(--cyan);font-weight:500;margin-right:8px}
-.chip-room .state{font-size:11px;color:var(--dim)}
+.chip-room .state{font-size:11px;color:var(--dim);max-width:var(--sign-content-width,205px);overflow:hidden;text-overflow:ellipsis}
 .chip-room.s-block .state,.chip-room.s-block .name{color:var(--magenta)}
 .chip-room.s-amber .state{color:var(--amber)}
 .chip-room.s-live .state{color:var(--text)}
@@ -66,6 +66,46 @@ button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline-color:var(
 .crew{position:relative;width:72px;height:72px;transform:translate(-50%,-92%) scale(var(--z));transform-origin:50% 92%;display:grid;place-items:end center}
 .crew .chibi{width:72px;height:72px;filter:drop-shadow(0 6px 4px rgba(0,0,0,.55))}
 .crew .tag{position:absolute;left:50%;top:100%;transform:translate(-50%,2px);font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);white-space:nowrap}
+/* CDH-0033 B. The authored SVG stays intact. These wrappers place and face the
+   existing drawing. A projected worktop occludes its lower body; words remain
+   siblings outside every pose, facing and occlusion wrapper. */
+.crew-occlusion,
+.crew-pose,
+.crew-facing {
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 92%;
+}
+
+.crew-pose {
+  --crew-post-y: 0px;
+  --crew-lean: 0deg;
+  --crew-squat: 1;
+  transform: translateY(var(--crew-post-y)) rotate(var(--crew-lean)) scaleY(var(--crew-squat));
+}
+
+.crew-facing {
+  transform: rotateY(var(--crew-turn, 0deg));
+  transition: transform var(--response) var(--ease);
+}
+
+.crew-pose[data-posture="seated"] {
+  --crew-squat: .92;
+}
+
+.crew-pose[data-posture="lectern"] {
+  --crew-lean: var(--crew-post-lean, -6deg);
+}
+
+.crew-pose[data-posture="bench"] {
+  --crew-lean: var(--crew-post-lean, -2deg);
+}
+
+html[data-render-profile="phone"] .crew-pose,
+html[data-render-profile="phone"] .crew-facing {
+  transform: none;
+  transition: none;
+}
 /* CDH-0017 CW16: a bubble hangs below its crew member's tag, never above it, so it cannot cover a room's chip (chips sit above the back wall; bubbles fall toward the floor) */
 .bubble{position:absolute;left:50%;top:calc(100% + 16px);transform:translateX(-50%);max-width:260px;min-width:120px;background:var(--surface);border:1px solid var(--rule);padding:8px;font-size:11px;line-height:1.45;color:var(--text);white-space:normal;text-align:left;opacity:0;transition:opacity var(--state) var(--ease)}
 .bubble::after{content:"";position:absolute;left:50%;top:0;width:6px;height:6px;background:var(--surface);border-left:1px solid var(--rule);border-top:1px solid var(--rule);transform:translate(-50%,-4px) rotate(45deg)}
@@ -74,7 +114,7 @@ button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline-color:var(
 .bubble:not(.show){visibility:hidden}
 #dispatch{margin:0;padding:8px 0;border-bottom:1px solid var(--rule);font-size:11px;overflow-wrap:anywhere}
 .bubble .t{color:var(--dim);margin-right:8px}
-.chip-room .last-event{display:block;max-width:205px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--text)}
+.chip-room .last-event{display:block;max-width:var(--sign-content-width,205px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--text)}
 .bubble .chip{margin-left:8px;vertical-align:1px}
 /* the followed room's runs, on the right */
 .pane{position:fixed;right:40px;top:var(--hudtop,128px);width:360px;max-width:calc(100vw - 80px);max-height:calc(100vh - 224px);overflow:auto;z-index:6;background:rgba(17,21,28,.92);border:1px solid var(--rule);padding:8px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -183,6 +223,23 @@ body.calm .chibi{visibility:hidden}
 @keyframes chibi-halo{from{transform:translateY(0)}to{transform:translateY(-3px)}}
 
 .chibi.portrait{overflow:hidden}
+html[data-render-profile] .chip-room{transform:none}
+/* CDH-0033 C. Existing HUD, pane, wall and chip tokens stay intact. */
+#logic-windows{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:5}
+#logic-windows>div{pointer-events:none}
+.logic-screen{position:absolute;box-sizing:border-box;width:256px;padding:8px;background:#0a0c10;color:#cfe6ef;border:1px solid var(--rule);border-radius:2px;box-shadow:0 0 8px rgba(57,208,255,.16);isolation:isolate;pointer-events:auto;user-select:text;backface-visibility:hidden}
+.logic-screen::before{content:"";position:absolute;inset:1px;z-index:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(207,230,239,.035) 0 1px,transparent 1px 4px)}
+.logic-screen .console-rows{position:relative;z-index:1;box-sizing:border-box;max-height:48px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#507584 #0a0c10;user-select:text;pointer-events:auto}
+.logic-screen[data-followed="true"] .console-rows{max-height:176px}
+.logic-screen .row{box-sizing:border-box;min-height:48px;cursor:text;background:#0a0c10;color:#cfe6ef;user-select:text}
+.logic-screen .row:first-child{border-top:0}
+.logic-screen:not([data-followed="true"]) .row .l1{flex-wrap:nowrap}
+.logic-screen .row .run,.logic-screen .row .l2,.logic-screen .row .life .q,.logic-screen .row .c-none{color:#b0c6d2}
+.logic-screen[data-followed="true"] .row .life .q{display:block}
+.logic-screen .empty{margin:0;padding:8px;color:#b0c6d2;font-size:11px;white-space:normal}
+.logic-screen .chibi{pointer-events:none}
+body.calm #logic-windows{display:none}
+@media(max-width:720px){#logic-windows{display:none}}
 </style>
 
 <div id="stage"><canvas id="gl" aria-hidden="true"></canvas></div><div id="labels"></div>
@@ -249,10 +306,12 @@ body.calm .chibi{visibility:hidden}
 <script type="module">
 import * as THREE from 'three';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 
 // Start focus feedback on the input clock, without a pending-animation frame.
 addEventListener('focusin', ({ target: el }) => {
@@ -262,7 +321,7 @@ addEventListener('focusin', ({ target: el }) => {
 });
 
 // ---------------------------------------------------------------- the ship: rooms are KGME places
-const ROOMS = [
+const PHONE_ROOMS = [
   { id: 'bridge',   n: 1, name: 'Bridge',         x: 4,  z: -2.5, w: 5, d: 5,   seats: [[6.6, 0]],                        note: 'Michou' },
   { id: 'workshop', n: 2, name: 'Workshop',       x: -5, z: -5,   w: 5, d: 4,   seats: [[-3.8, -3.9], [-1.4, -3.9], [-3.8, -1.9], [-1.4, -1.9]], note: 'claude-code.*' },
   { id: 'review',   n: 3, name: 'Review chamber', x: -5, z: 1,    w: 5, d: 4,   seats: [[-3.6, 2.2], [-1.6, 2.2], [-2.6, 4.2]], note: 'kgme.review · arbiter.*' },
@@ -271,7 +330,17 @@ const ROOMS = [
   { id: 'dock',     n: 6, name: 'Dock',           x: 0,  z: -5,   w: 4, d: 4,   seats: [[1, -3.9], [3, -3.9], [1, -1.9], [3, -1.9]], note: 'shells · default' },
   { id: 'engine',   n: 7, name: 'Engine room',    x: -8, z: -2,   w: 3, d: 4,   seats: [[-6.5, 0]],                       note: 'router · ollama · phase 2', phase2: true }
 ];
-const DOCK_GATE = [2, -6.2];           // where a new run walks in from
+const DESKTOP_ROOMS = [
+  {id:'bridge',n:1,name:'Bridge',x:-3,z:-13,w:6,d:9,seats:[[0,-8.6]],note:'Michou'},
+  {id:'workshop',n:2,name:'Workshop',x:-10.4,z:-11,w:7.5,d:8,seats:[[-8.3,-6.6],[-4.8,-6.6],[-8.3,-8.8],[-4.8,-8.8]],note:'claude-code.*'},
+  {id:'review',n:3,name:'Review chamber',x:2.9,z:-11,w:7.5,d:8,seats:[[4.7,-6.6],[8.2,-6.6],[6.4,-8.8]],note:'kgme.review · arbiter.*'},
+  {id:'airlock',n:4,name:'Airlock',x:15.9,z:-11,w:4,d:8,seats:[[17.8,-6.5]],note:'kgme.guard'},
+  {id:'archive',n:5,name:'Archive',x:-16,z:-11,w:5.2,d:8,seats:[[-14.8,-6.5],[-12,-6.5],[-13.4,-8.8]],note:'kgme.*'},
+  {id:'dock',n:6,name:'Dock',x:10.8,z:-11,w:5.2,d:8,seats:[[12,-6.5],[14.8,-6.5],[12,-8.8],[14.8,-8.8]],note:'shells · default'},
+  {id:'engine',n:7,name:'Engine room',x:-20,z:-11,w:3.8,d:8,seats:[[-18.1,-6.5]],note:'router · ollama · phase 2',phase2:true}
+];
+let ROOMS = innerWidth<=720?PHONE_ROOMS:DESKTOP_ROOMS;
+let DOCK_GATE = innerWidth<=720?[2,-6.2]:[13.4,5];
 const SPRITES = [                       // kgme.toml [sprites], in order; first match wins
   ['claude-code.', 'builder', 'workshop'], ['kgme.review', 'reviewer', 'review'], ['arbiter.', 'arbiter', 'review'],
   ['kgme.guard', 'guard', 'airlock'], ['kgme.', 'scribe', 'archive'], ['michou', 'michou', 'bridge']
@@ -316,11 +385,25 @@ function setMode(svg, mode) {
 // ---------------------------------------------------------------- the ledger: replay, then runs
 const T0 = Date.parse('2026-10-08T19:40:00-07:00');
 const Q = new URLSearchParams(location.search);   // test affordances, read-only: ?speed=N (replay rate, default 20) and ?at=HH:MM:SS (start the replay there)
+// CDH-0033 A: optional desktop render costs, independently removable for a budget failure.
+// Phone always uses its small original room layout and original post path.
+// Nonphone bloom is opt-in at ?bloom=1: half targets still measured 13.08 ms P95
+// against the 12 ms budget; bloom-off measured 4.86 ms P95.
+const requestedEffects=Object.freeze(Object.fromEntries(['shadows','materials','environment','reflection','volumes','fog','bloom','drift'].map(name=>[name,Q.get('fx')!=='0'&&Q.get(name)!=='0'&&(name!=='bloom'||Q.get('bloom')==='1')])));
+function profileFor(width){return width<=720?'phone':width<1100?'compact':'desktop';}
+let renderProfile=profileFor(innerWidth);
+let effects={};
+function resolveEffects(){for(const name of Object.keys(requestedEffects))effects[name]=renderProfile!=='phone'&&requestedEffects[name];effects.dof=false;}
+resolveEffects();
+// DoF remains opt-in at ?dof=1: the 30 s follow probe measured 12.28 ms P95
+// against a 12.0 ms budget. It has no deck, phone or reduced-motion pass.
+let motionClock=performance.now(),motionLast=motionClock;
 const SPEED = Math.max(1, Math.min(60, +Q.get('speed') || 20)), LOOP_TAIL = 4 * 60 * 1000, QUIET_FLOOR = 3 * 60 * 1000;
 const START = /^\d\d:\d\d:\d\d$/.test(Q.get('at') || '') ? Date.parse('2026-10-08T' + Q.get('at') + '-07:00') : T0;
 let events = [], cursor = 0, clock = START, lastReal = performance.now(), lastTs = T0, loopEnd = T0 + 20 * 60 * 1000, loops = 1;
 const runs = new Map(), roomBubbles = new Map();
 let bubbleOrder = 0;
+let replayHydrating=true;
 function fmtClock(ms) { const d = new Date(ms); return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'America/Los_Angeles' }).format(d); }
 function elapsed(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}m` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; }
 function spriteFor(actor) { for (const [prefix, a, room] of SPRITES) if (actor.startsWith(prefix)) return [a, room]; return DEFAULT_SPRITE; }
@@ -358,190 +441,319 @@ function runClosed(run) {
 }
 function chipFor(e) { if (e.status === 'refused') return ['refused', 'c-block']; if (e.class === 'blocking') return ['blocking', 'c-block']; if (e.class === 'transient' || e.class === 'advisory') return [e.class, 'c-amber']; if (e.kind === 'outcome' && e.status === 'ok') return ['ok', 'c-ok']; if (e.kind === 'intent') return ['—', 'c-none']; if (e.kind === 'approval') return ['approval', 'c-ok']; return ['—', 'c-none']; }
 
-// ---------------------------------------------------------------- the deck
-const stage = document.getElementById('stage');
-const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-const labels = new CSS2DRenderer({ element: document.getElementById('labels') });
-const scene = new THREE.Scene(); scene.background = new THREE.Color('#0a0c10');
-const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
-const CAM = new THREE.Vector3(14, 11.5, 14);
-const HOME = new THREE.Vector3(-0.8, -.3, -1.4);   // Frame the orbital hull between the HUD bands while keeping the seven room anchors.
-let target = HOME.clone(), zoom = 1, wantZoom = 1, wantTarget = target.clone();
-// CDH-0031: the CSS ease-out curve, solved by its x coordinate, and finite travel.
-const MOTION = { response: 120, state: 240, travel: 480, easing: 'cubic-bezier(0,0,.2,1)' };
-function easeOut(progress) {
-  if (progress <= 0) return 0; if (progress >= 1) return 1;
-  let lo = 0, hi = 1;
-  for (let i = 0; i < 24; i++) { const t = (lo + hi) / 2; if (.6 * t * t + .4 * t * t * t < progress) lo = t; else hi = t; }
-  const t = (lo + hi) / 2; return t * t * (3 - 2 * t);
-}
-let cameraMotion = null;
-function settleCamera(t) {
-  if (!cameraMotion) return;
-  const p = reduced ? 1 : Math.min(1, Math.max(0, (t - cameraMotion.start) / MOTION.travel));
-  const e = easeOut(p); target.lerpVectors(cameraMotion.from, cameraMotion.to, e);
-  zoom = cameraMotion.zoomFrom + (cameraMotion.zoomTo - cameraMotion.zoomFrom) * e;
-  if (p === 1) { target.copy(cameraMotion.to); zoom = cameraMotion.zoomTo; cameraMotion = null; }
-}
-function travelCamera(t = performance.now()) {
-  settleCamera(t);
-  cameraMotion = { start: t, from: target.clone(), to: wantTarget.clone(), zoomFrom: zoom, zoomTo: wantZoom };
-  if (reduced) settleCamera(t);
-}
-camera.position.copy(target).add(CAM); camera.lookAt(target);
+// ---------------------------------------------------------------- the inhabited deck, with a small phone set
+let logicView=null;
+const stage=document.getElementById('stage');
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('gl'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
+const labels=new CSS2DRenderer({element:document.getElementById('labels')});
+const scene=new THREE.Scene();scene.background=new THREE.Color('#0a0c10');
+const perspectiveCamera=new THREE.PerspectiveCamera(66,innerWidth/innerHeight,.1,1400);
+const phoneCamera=new THREE.OrthographicCamera(-1,1,1,-1,.1,200);
+let camera=renderProfile==='phone'?phoneCamera:perspectiveCamera;
+let labelCamera=camera.clone();
+const CAM=new THREE.Vector3(14,11.5,14);
+const HOME=new THREE.Vector3(),HOME_EYE=new THREE.Vector3();
+function setHome(){if(renderProfile==='phone'){HOME.set(-.8,-.3,-1.4);HOME_EYE.copy(HOME).add(CAM);}else{HOME.set(0,3.5,-6);HOME_EYE.set(0,3.2,renderProfile==='compact'?25.5:18);}}
+setHome();
+let cameraEye=HOME_EYE.clone(),wantEye=HOME_EYE.clone();
+let target=HOME.clone(),wantTarget=HOME.clone(),zoom=1,wantZoom=1;
+const MOTION={response:120,state:240,travel:480,easing:'cubic-bezier(0,0,.2,1)'};
+function easeOut(progress){if(progress<=0)return 0;if(progress>=1)return 1;let lo=0,hi=1;for(let i=0;i<24;i++){const t=(lo+hi)/2;if(.6*t*t+.4*t*t*t<progress)lo=t;else hi=t;}const t=(lo+hi)/2;return t*t*(3-2*t);}
+let cameraMotion=null;
+function settleCamera(t){if(!cameraMotion)return;const p=reduced?1:Math.min(1,Math.max(0,(t-cameraMotion.start)/MOTION.travel)),e=easeOut(p);target.lerpVectors(cameraMotion.from,cameraMotion.to,e);cameraEye.lerpVectors(cameraMotion.eyeFrom,cameraMotion.eyeTo,e);zoom=cameraMotion.zoomFrom+(cameraMotion.zoomTo-cameraMotion.zoomFrom)*e;if(p===1){target.copy(cameraMotion.to);cameraEye.copy(cameraMotion.eyeTo);zoom=cameraMotion.zoomTo;cameraMotion=null;}}
+function travelCamera(t=performance.now()){settleCamera(t);cameraMotion={start:t,from:target.clone(),to:wantTarget.clone(),eyeFrom:cameraEye.clone(),eyeTo:wantEye.clone(),zoomFrom:zoom,zoomTo:wantZoom};if(reduced)settleCamera(t);}
+camera.position.copy(cameraEye);camera.lookAt(target);camera.updateMatrixWorld();labelCamera.copy(camera);
 
-const matFloor = new THREE.MeshStandardMaterial({ color: '#161d26', roughness: .9, metalness: .05 });
-const matHull = new THREE.MeshStandardMaterial({ color: '#0d1117', roughness: .95 });
-const matWall = new THREE.MeshStandardMaterial({ color: '#141b22', roughness: .9 });
+// Analytic PBR maps: brushed micrograin, joints and worn edges vary roughness and
+// metalness inside the standard lighting shader. No downloaded texture exists.
+function stationSurface(original, finish, glass = false) {
+  const material = new THREE.MeshStandardMaterial(requestedEffects.materials ? { ...original, ...finish } : original);
+  material.envMapIntensity = glass ? .85 : .65;
+  if (!requestedEffects.materials && !requestedEffects.fog) return material;
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
+      varying vec3 stationPoint; varying vec2 stationUV;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      stationUV=uv; vec4 stationPosition=vec4(position,1.0);
+      #ifdef USE_INSTANCING
+        stationPosition=instanceMatrix*stationPosition;
+      #endif
+      stationPoint=(modelMatrix*stationPosition).xyz;`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 stationPoint; varying vec2 stationUV;
+      float stationHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}`);
+    if (requestedEffects.materials) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 plate=fract(stationUV*vec2(${glass ? '144.0,3.0' : '6.0,4.0'}));
+        float edge=min(min(plate.x,1.0-plate.x),min(plate.y,1.0-plate.y));
+        float grain=stationHash(floor(stationPoint.xz*340.0));
+        float wear=(1.0-smoothstep(.006,.028,edge))*(.35+.65*grain);
+        float brush=.5+.5*sin(stationPoint.x*420.0+stationPoint.z*13.0);
+        diffuseColor.rgb*=.88+.12*grain;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.40,.44,.43),wear*.17);
+        ${glass ? `float window=step(.17,plate.x)*(1.0-step(.83,plate.x))*step(.26,plate.y)*(1.0-step(.76,plate.y));
+        float column=floor(stationUV.x*144.0);
+        vec3 glassInk=mix(vec3(.022,.11,.15),vec3(.06,.22,.25),step(.5,fract(column/11.0)));
+        glassInk=mix(glassInk,vec3(.19,.045,.10),step(.91,fract(column*.17)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,glassInk,window);
+        totalEmissiveRadiance+=glassInk*window*.30;` : ''}`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor=clamp(roughnessFactor+(grain-.5)*.09+(brush-.5)*.035-wear*.11,.14,.95);
+        ${glass ? 'roughnessFactor=mix(roughnessFactor,.19,window);' : ''}`)
+        .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        metalnessFactor=clamp(metalnessFactor+(grain-.5)*.055+wear*.12,.0,.95);
+        ${glass ? 'metalnessFactor=mix(metalnessFactor,.72,window);' : ''}`);
+    }
+    if (requestedEffects.fog) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      // Local, very thin haze at the edge of the hull, never across the etched sky.
+      float edgeMist=smoothstep(9.0,22.0,length(stationPoint.xz*vec2(.50,.75)))*.075;
+      edgeMist+=smoothstep(.0,5.5,-stationPoint.y)*.035;
+      outgoingLight=mix(outgoingLight,vec3(.045,.085,.105),edgeMist);
+      #include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'cdh-0033-surface-' + glass + '-' + requestedEffects.materials + '-' + requestedEffects.fog;
+  return material;
+}
+const matFloor = stationSurface({ color: '#161d26', roughness: .9, metalness: .05 }, { color: '#283942', roughness: .42, metalness: .58 });
+const matHull = stationSurface({ color: '#0d1117', roughness: .95 }, { color: '#27353b', roughness: .50, metalness: .64 });
+const matWall = stationSurface({ color: '#141b22', roughness: .9 }, { color: '#30414a', roughness: .42, metalness: .66 });
 const lineCyan = new THREE.LineBasicMaterial({ color: '#39d0ff', transparent: true, opacity: .85 });
 const lineDim = new THREE.LineBasicMaterial({ color: '#1e2a33' });
 const lineDash = new THREE.LineDashedMaterial({ color: '#3a4650', dashSize: .25, gapSize: .18 });
 const hullLines = [];
 
-function box(w, h, d, x, y, z, mat, lines) {
-  const g = new THREE.BoxGeometry(w, h, d); const m = new THREE.Mesh(g, mat); m.position.set(x, y, z); scene.add(m);
-  if (lines) { const l = new THREE.LineSegments(new THREE.EdgesGeometry(g), lines); l.position.copy(m.position); if (lines === lineDash) l.computeLineDistances(); scene.add(l); if (lines === lineCyan) hullLines.push(l); }
+function cloneSurface(material){const copy=material.clone();copy.onBeforeCompile=material.onBeforeCompile;copy.customProgramCacheKey=material.customProgramCacheKey;return copy;}
+// Static room and concourse geometry is merged by material. Named B props retain
+// their own meshes and material instances, so state never tints neighbouring rooms.
+function mergeStaticMeshes(group,meshes){
+  group.updateMatrixWorld(true);const batches=new Map();
+  for(const mesh of meshes){if(mesh.userData.dynamic)continue;const mat=mesh.material,key=mat.uuid+'|'+mesh.castShadow;let batch=batches.get(key);if(!batch){batch={mat,cast:mesh.castShadow,items:[]};batches.set(key,batch);}const geometry=mesh.geometry.index?mesh.geometry.toNonIndexed():mesh.geometry.clone();geometry.applyMatrix4(mesh.matrixWorld);batch.items.push(geometry);mesh.removeFromParent();mesh.geometry.dispose();}
+  for(const {mat,cast,items}of batches.values()){
+    const count=items.reduce((n,g)=>n+g.attributes.position.count,0),geometry=new THREE.BufferGeometry();
+    for(const [name,size]of [['position',3],['normal',3],['uv',2]]){const data=new Float32Array(count*size);let offset=0;for(const g of items){if(g.attributes[name])data.set(g.attributes[name].array,offset);offset+=g.attributes.position.count*size;}geometry.setAttribute(name,new THREE.BufferAttribute(data,size));}
+    const mesh=new THREE.Mesh(geometry,mat);mesh.name='static-'+mat.type;mesh.castShadow=cast;mesh.receiveShadow=true;group.add(mesh);for(const g of items)g.dispose();
+  }
+}
+
+
+function buildInterior(){
+const interiorGroup=new THREE.Group();interiorGroup.name='inhabited-concourse';scene.add(interiorGroup);const interiorRooms={};const staticMeshes=[],solidOccluders=[];
+const matIvory=stationSurface({color:'#8b9d9e',roughness:.62,metalness:.34},{color:'#8b9d9e',roughness:.48,metalness:.4});
+const matCopper=stationSurface({color:'#916546',roughness:.38,metalness:.7},{color:'#b5885d',roughness:.36,metalness:.72});
+const matInset=new THREE.MeshStandardMaterial({color:'#10232c',roughness:.65,metalness:.35});
+const matLamp=new THREE.MeshBasicMaterial({color:new THREE.Color('#9bd5e2').multiplyScalar(.68)});
+const matWarmLamp=new THREE.MeshBasicMaterial({color:new THREE.Color('#f0d7b0').multiplyScalar(.72)});
+const matGlass=new THREE.MeshPhysicalMaterial({color:'#65a0b4',roughness:.12,metalness:.15,transparent:true,opacity:.10,depthWrite:false,side:THREE.DoubleSide});
+function box(w,h,d,x,y,z,mat,lines){
+  const g=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(g,mat);m.position.set(x,y,z);m.castShadow=!mat.transparent;m.receiveShadow=true;interiorGroup.add(m);staticMeshes.push(m);
+  if(lines){const l=new THREE.LineSegments(new THREE.EdgesGeometry(g),lines);l.position.copy(m.position);if(lines===lineDash)l.computeLineDistances();interiorGroup.add(l);if(lines===lineCyan)hullLines.push(l);}
   return m;
 }
-// The operational island sits inside an open promenade, with space between tiers.
-const hullShape=new THREE.Shape();
-for(let i=0;i<=96;i++){const a=i/96*Math.PI*2,c=Math.cos(a),s=Math.sin(a),x=10*Math.sign(c)*Math.abs(c)**(2/2.7),z=6.1*Math.sign(s)*Math.abs(s)**(2/2.7);if(i===0)hullShape.moveTo(x,z);else hullShape.lineTo(x,z);}
-const hullGeo=new THREE.ExtrudeGeometry(hullShape,{depth:.26,bevelEnabled:false,curveSegments:96});hullGeo.rotateX(Math.PI/2);
-const hull=new THREE.Mesh(hullGeo,matHull);hull.position.y=-.25;scene.add(hull);
-// Michou's casino reference: an open rotunda above stacked habitat rings and a
-// mechanical spindle. Only the shared hull trim carries state; ornament has no facts.
-function createStationShell() {
-  const group=new THREE.Group();group.name='orbital-rotunda';
-  const metal=new THREE.MeshStandardMaterial({color:'#53636b',metalness:.38,roughness:.48});
-  const dark=new THREE.MeshStandardMaterial({color:'#101b24',metalness:.55,roughness:.6});
-  const bronze=new THREE.MeshStandardMaterial({color:'#ad865c',metalness:.35,roughness:.52});
-  const pearl=new THREE.MeshBasicMaterial({color:'#6e9da9'});
-  const blue=new THREE.MeshBasicMaterial({color:'#247994'});
-  const rose=new THREE.MeshBasicMaterial({color:'#86546e'});
-  const seams=[],batches=new Map(),rotors=[];
-  const add=(geometry,material,parent=group)=>{const mesh=new THREE.Mesh(geometry,material);parent.add(mesh);return mesh;};
-  // Static mechanical details share one draw per material, even on the phone.
-  function detail(geometry,material,position,scale=[1,1,1],rotation=[0,0,0]) {
-    const g=geometry.index?geometry.toNonIndexed():geometry.clone(),matrix=new THREE.Matrix4().compose(new THREE.Vector3(...position),new THREE.Quaternion().setFromEuler(new THREE.Euler(...rotation)),new THREE.Vector3(...scale));
-    g.applyMatrix4(matrix);if(!batches.has(material))batches.set(material,[]);batches.get(material).push(g);geometry.dispose();
-  }
-  const block=(mat,pos,size,rotation)=>detail(new THREE.BoxGeometry(1,1,1),mat,pos,size,rotation);
-  const spoke=(mat,r,y,a,length,height,width)=>{const c=Math.cos(a),s=Math.sin(a)*.68;block(mat,[r*c,y,r*s],[length*Math.hypot(c,s),height,width],[0,-Math.atan2(s,c),0]);};
-  const pipe=(mat,r1,r2,h,pos)=>detail(new THREE.CylinderGeometry(r1,r2,h,32),mat,pos);
-  function torus(radius,tube,y,material,parent=group) {
-    const m=add(new THREE.TorusGeometry(radius,tube,6,128),material,parent);m.rotation.x=Math.PI/2;m.position.y=y;return m;
-  }
-  function trim(radius,y,parent) {
-    const vertices=[];for(let i=0;i<128;i++){const a=i/128*Math.PI*2;vertices.push(radius*Math.cos(a),y,radius*Math.sin(a));}
-    const line=new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(vertices,3)),lineCyan);parent.add(line);hullLines.push(line);seams.push(line);
-  }
-  const facade=new THREE.ShaderMaterial({
-    vertexShader:`varying vec2 vUv;varying vec3 vNormal;void main(){vUv=uv;vNormal=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-    fragmentShader:`varying vec2 vUv;varying vec3 vNormal;
-      void main(){float column=floor(vUv.x*144.0),x=fract(vUv.x*144.0),y=fract(vUv.y*3.0);
-        float window=step(.17,x)*(1.0-step(.83,x))*step(.26,y)*(1.0-step(.76,y));
-        float service=step(.5,fract(column/11.0));
-        vec3 glass=mix(vec3(.018,.13,.18),vec3(.12,.26,.29),service);
-        glass=mix(glass,vec3(.24,.08,.16),step(.91,fract(column*.17)));
-        float light=.26+.74*max(0.0,dot(normalize(vNormal),normalize(vec3(-.6,.8,.7))));
-        vec3 body=vec3(.045,.065,.075)*light;
-        gl_FragColor=vec4(mix(body,glass,window),1.0);}`
-  });
-  function ring(radius,y,height,speed) {
-    const frame=new THREE.Group();frame.scale.z=.68;group.add(frame);
-    const drum=add(new THREE.CylinderGeometry(radius,radius,height,144,1,true),facade,frame);drum.position.y=y;
-    for(const d of [-1,1]){torus(radius,.075,y+d*height/2,metal,frame);torus(radius+.015,.022,y+d*height*.29,pearl,frame);}
-    trim(radius+.04,y,frame);
-    // The windows and service saddles rotate inside a fixed elliptical bearing.
-    const rotor=new THREE.Group();frame.add(rotor);rotor.add(drum);rotors.push({node:rotor,rate:speed});
-    const saddles=new THREE.InstancedMesh(new THREE.BoxGeometry(.24,height+.16,.24),metal,36);
-    const lamps=new THREE.InstancedMesh(new THREE.BoxGeometry(.10,.055,.26),blue,36);
-    const matrix=new THREE.Matrix4(),q=new THREE.Quaternion();
-    for(let i=0;i<36;i++){const a=i/36*Math.PI*2;q.setFromAxisAngle(new THREE.Vector3(0,1,0),-a);matrix.compose(new THREE.Vector3(radius*Math.cos(a),y,radius*Math.sin(a)),q,new THREE.Vector3(1,1,1));saddles.setMatrixAt(i,matrix);matrix.setPosition(radius*Math.cos(a),y+height*.35,radius*Math.sin(a));lamps.setMatrixAt(i,matrix);}
-    rotor.add(saddles,lamps);return frame;
-  }
-  ring(11.15,-.60,.50,.006);
-  ring(11.25,-1.30,.38,-.004);
-  ring(7.55,-2.35,.58,.008);
-  const promenade=add(new THREE.RingGeometry(10.6,11.15,144),metal);promenade.rotation.x=-Math.PI/2;promenade.scale.y=.68;promenade.position.y=-.32;
-  for(let i=0;i<8;i++)spoke(metal,9.6,-.29,i*Math.PI/4,2.8,.12,.5);
-  // Structural radial spokes and a stepped bowl read as a real lower hull.
-  pipe(dark,6.8,4.2,1.35,[0,-1.65,0]);
-  for(let i=0;i<16;i++){
-    const a=i*Math.PI/8,c=Math.cos(a),s=Math.sin(a);
-    spoke(metal,8.4,-1.45,a,5.4,.16,.20);
-    block(bronze,[10.95*c,-1.26,10.95*s*.68],[.20,.68,.20]);
-  }
-  const belly=new THREE.Group();belly.scale.z=.68;group.add(belly);
-  for(const [r,y]of [[6.5,-2.55],[5.7,-2.9],[4.6,-3.2]]){torus(r,.08,y,metal,belly);torus(r,.025,y+.12,blue,belly);}
-  // Lower spine tilts toward the viewer's lower-left, echoing the reference mast.
-  const spine=new THREE.Group();spine.name='lower-spindle';spine.position.set(-3.1,-2.65,3.1);spine.rotation.z=-.50;spine.rotation.x=-.50;group.add(spine);
-  const shaft=add(new THREE.CylinderGeometry(.52,.28,4.6,24),bronze,spine);shaft.position.y=-2.25;
-  for(let i=0;i<13;i++)torus(.55-i*.012,.035,-.35-i*.28,i%3===0?metal:bronze,spine);
-  for(const [y,r,h]of [[-.55,1.22,.65],[-1.05,.9,.22],[-3.9,.65,.45],[-4.35,.44,.28]]){
-    const collar=add(new THREE.CylinderGeometry(r,r*.85,h,12),dark,spine);collar.position.y=y;
-    torus(r,.04,y+h*.35,pearl,spine);torus(r,.045,y-h*.35,blue,spine);
-  }
-  const beacon=add(new THREE.OctahedronGeometry(.13),pearl,spine);beacon.position.y=-4.85;
-  // A rear tower leaves the occupied deck open; paired solar wings form the crown.
-  const mast=[-5.4,.5,-4.6];
-  pipe(metal,.48,1.05,1.4,mast);pipe(bronze,.15,.28,1.8,[-5.4,2.1,-4.6]);
-  for(let i=0;i<7;i++){pipe(i%2?bronze:metal,.65-i*.065,.65-i*.065,.09,[-5.4,.75+i*.21,-4.6]);}
-  detail(new THREE.OctahedronGeometry(.11),pearl,[-5.4,3.1,-4.6]);
-  // Each wing has inset copper cells and fine structural ribs, all batched.
-  for(const side of [-1,1])for(let row=0;row<4;row++){
-    const length=3.1+row*.45,x=mast[0]+side*(1.0+length/2),z=mast[2]+(row-1.5)*.63,y=1.8+row*.10;
-    block(dark,[x,y,z],[length,.065,.47]);block(bronze,[x,y+.04,z],[length-.08,.025,.40]);
-    for(let cell=0;cell<12;cell++)block(metal,[x-length/2+(cell+.5)*length/12,y+.065,z],[.018,.025,.43]);
-    for(const edge of [-1,1])block(metal,[x,y+.065,z+edge*.235],[length,.028,.025]);
-  }
-  // Promenade paving and docking bays sit outside the operational rooms.
-  for(let i=0;i<56;i++){
-    const a=i/56*Math.PI*2,c=Math.cos(a),s=Math.sin(a);
-    block(i%7===0?pearl:blue,[10.85*c,-.29,7.38*s],[.32,.025,.055],[0,-a,0]);
-  }
-  for(const [x,z,a]of [[9.2,0,0],[-8.5,0,Math.PI],[2,-6.35,Math.PI/2]]){
-    block(metal,[x,-.12,z],[1.1,.35,1.0],[0,a,0]);block(dark,[x,.07,z],[.85,.05,.78],[0,a,0]);block(rose,[x,.10,z],[.70,.025,.08],[0,a,0]);
-  }
-  for(const [material,geometries]of batches){
-    const count=geometries.reduce((n,g)=>n+g.attributes.position.count,0),merged=new THREE.BufferGeometry();
-    for(const [name,size]of [['position',3],['normal',3],['uv',2]]){const data=new Float32Array(count*size);let offset=0;for(const g of geometries){data.set(g.attributes[name].array,offset);offset+=g.attributes[name].array.length;}merged.setAttribute(name,new THREE.BufferAttribute(data,size));}
-    add(merged,material);for(const g of geometries)g.dispose();
-  }
-  let seconds=0,lastTime=null;
-  return {group,seams,rotors,tick(milliseconds,still){if(lastTime!==null&&!still)seconds+=Math.min(milliseconds-lastTime,1000)/1000;lastTime=milliseconds;for(const rotor of rotors)rotor.node.rotation.y=seconds*rotor.rate;}};
+// B sightlines retain the exact bounds of the existing solid architecture.
+// These are CPU records only; glass and furniture never enter the list.
+function solidBox(id,w,h,d,x,y,z,mat){
+  solidOccluders.push({id,bounds:new THREE.Box3(new THREE.Vector3(x-w/2,y-h/2,z-d/2),new THREE.Vector3(x+w/2,y+h/2,z+d/2))});
+  return box(w,h,d,x,y,z,mat);
 }
-const stationShell=createStationShell();scene.add(stationShell.group);
-// End station shell.
+function dynamicBox(...args){const m=box(...args);m.userData.dynamic=true;m.material=cloneSurface(m.material);return m;}
+function beam(a,b,width,material){const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),m=box(width,width,start.distanceTo(end),...(start.clone().add(end).multiplyScalar(.5).toArray()),material);m.lookAt(end);return m;}
+function floorMark(x,z,w,d,material=matLamp){return box(w,.012,d,x,.083,z,material);}
+// A full-height ship interior: long concourse, seven inhabited bays, roof ribs,
+// pressure walls and glazed observation openings. Nothing is a floating tray.
+box(41,.24,29,0,-.12,1.5,matFloor);
+box(4.4,.035,27,0,.03,1.4,matInset);
+for(let z=-12;z<15;z+=1.6){floorMark(-2.25,z,.055,.9);floorMark(2.25,z,.055,.9);floorMark(0,z,.10,.35,matWarmLamp);}
+for(let x=-19.5;x<21;x+=1.5)box(.018,.018,28,x,.065,1.5,matInset);
+for(let z=-12;z<16;z+=1.5)box(40,.018,.018,0,.067,z,matInset);
+// Heavy pressure ribs frame the camera; transparent crown panes keep the sky.
+const profile=[[-20,5.6],[-13,9.1],[-5,10.8],[5,10.8],[13,9.1],[20,5.6]];
+for(const z of [-12,-3,6,14]){
+  for(let i=0;i<profile.length-1;i++){const a=profile[i],b=profile[i+1];beam([a[0],a[1],z],[b[0],b[1],z],.32,matIvory);beam([a[0],a[1]-.23,z-.12],[b[0],b[1]-.23,z-.12],.055,matWarmLamp);}
+  for(const side of [-1,1]){box(.42,5.8,.6,side*20,2.9,z,matIvory);box(.08,4.5,.64,side*19.75,3,z,matCopper);}
+}
+for(let i=0;i<profile.length-1;i++){
+  const a=profile[i],b=profile[i+1],p=[a[0],a[1],-12,b[0],b[1],-12,b[0],b[1],14,a[0],a[1],14],g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex([0,1,2,0,2,3]);g.computeVertexNormals();
+  const m=new THREE.Mesh(g,matGlass);m.material.side=THREE.DoubleSide;m.receiveShadow=true;interiorGroup.add(m);
+}
+// The two flank walls have real windows, sill and overhead service trunks.
+for(const side of [-1,1]){
+  box(.28,1.15,28,side*20.35,.58,1.4,matWall);
+  box(.35,1.1,28,side*20.35,5.45,1.4,matWall);
+  for(const z of [-8,-1,6,13]){box(.34,3.9,.20,side*20.3,3,z,matIvory);box(.018,3.5,6.7,side*20.3,3.0,z-3.5,matGlass);}
+  for(const y of [5.3,5.65])beam([side*19.8,y,-12],[side*19.8,y,14],.12,matCopper);
+}
+function anchor(el,decorative){const w=document.createElement('div');if(decorative)w.setAttribute('aria-hidden','true');w.appendChild(el);return w;}
 
-function anchor(el, decorative) { const w = document.createElement('div'); if (decorative) w.setAttribute('aria-hidden', 'true'); w.appendChild(el); return w; }
-const roomObjs = {};
-for (const r of ROOMS) {
-  const cx = r.x + r.w / 2, cz = r.z + r.d / 2, lines = r.phase2 ? lineDash : lineCyan;
-  const floor = box(r.w - .12, .08, r.d - .12, cx, .04, cz, r.phase2 ? matHull : matFloor, lines);
-  // low walls, with a door gap on the corridor side
-  const H = .55, T = .08;
-  box(r.w, H, T, cx, H / 2, r.z, matWall, lines); box(r.w, H, T, cx, H / 2, r.z + r.d, matWall, lines);
-  box(T, H, r.d, r.x, H / 2, cz, matWall, lines); box(T, H, r.d, r.x + r.w, H / 2, cz, matWall, lines);
-  const light = new THREE.PointLight('#39d0ff', 0, 7, 2); light.position.set(cx, 1.6, cz); scene.add(light);
-  // furniture: desks per seat, a bench in review, a vault in the archive, a door in the airlock, a reactor in the engine room
-  for (const [sx, sz] of r.seats) if (r.id !== 'airlock' && r.id !== 'engine') box(.9, .42, .5, sx, .25, sz + .55, matWall, lineDim);
-  if (r.id === 'archive') { box(1.3, .9, .5, cx, .5, r.z + .35, matWall, lineCyan); }
-  if (r.id === 'airlock') { box(.12, 1.1, 1.6, r.x + r.w - .06, .55, cz, matWall, lineCyan); }
-  if (r.id === 'engine') { const core = box(1, 1.2, 1, cx, .6, cz, matHull, lineDash); core.rotation.y = Math.PI / 4; }
-  if (r.id === 'bridge') { box(2.2, .5, .25, r.x + r.w - .6, .3, cz, matWall, lineCyan); }
-  // chip
-  const el = document.createElement('button'); el.type = 'button'; el.className = 'chip-room' + (r.phase2 ? ' phase2' : '');
-  el.innerHTML = `<span class="name"><b>${r.n}</b>${r.name}</span><span class="state">${r.phase2 ? 'phase 2 · inactive' : 'empty'}</span>`;
-  el.setAttribute('aria-label', `${r.n} ${r.name}: ${r.phase2 ? 'phase 2 · inactive' : 'empty'}`);
-  el.addEventListener('click', () => follow(r.id));
-  const chip = new CSS2DObject(anchor(el)); chip.position.set(cx, 1.15, r.z + .2); scene.add(chip);
-  roomObjs[r.id] = { r, cx, cz, light, chipEl: el, occupied: new Set() };
+function chair(x,z){box(.72,.15,.72,x,.48,z,matInset);box(.12,.55,.12,x,.24,z,matCopper);box(.75,.75,.14,x,.88,z-.34,matWall);}
+for(const r of DESKTOP_ROOMS){
+  const cx=r.x+r.w/2,cz=r.z+r.d/2,front=r.z+r.d,lines=r.phase2?lineDash:lineDim;
+  const signLow=r.id==='engine'||r.id==='dock';
+  box(r.w-.12,.08,r.d-.12,cx,.04,cz,r.phase2?matHull:matFloor,lines);
+  // Deep side walls, a pressure lintel and an open front turn each bay into a room.
+  for(const x of [r.x,r.x+r.w]){const side=x<cx?'left':'right';solidBox(`${r.id}-${side}-wall`,.22,5.5,r.d,x,2.75,cz,matWall);solidBox(`${r.id}-${side}-pillar`,.44,5.65,.5,x,2.82,front,matIvory);box(.065,4.5,.53,x+(x<cx?.25:-.25),2.6,front,matLamp);}
+  solidBox(`${r.id}-lintel`,r.w,1.05,.5,cx,5.15,front,matWall);box(r.w-.5,.07,.58,cx,4.61,front,matWarmLamp);
+  box(r.w-.2,.08,r.d,cx,5.72,cz,matGlass);
+  // Windows open behind the bridge and work bays; archive and engine are solid.
+  if(['bridge','workshop','review','dock'].includes(r.id)){
+    solidBox(`${r.id}-back-sill`,r.w-.3,1.1,.18,cx,.55,r.z,matWall);solidBox(`${r.id}-back-header`,r.w-.3,.75,.18,cx,5.03,r.z,matWall);
+    for(const dx of [-.32,.32])solidBox(`${r.id}-window-post-${dx}`, .12,3.7,.22,cx+dx*r.w,2.9,r.z,matIvory);
+    box(r.w-.3,3.65,.035,cx,2.92,r.z,matGlass);
+  }else solidBox(`${r.id}-back-wall`,r.w-.2,5.5,.18,cx,2.75,r.z,matWall);
+  const furniture={desks:[],bench:null,lectern:null,airlockDoor:null,archiveDoor:null,archiveHinge:null,engine:[]};
+  for(const [sx,sz]of r.seats){
+    if(r.phase2||r.id==='airlock')continue;
+    const top=dynamicBox(1.35,.17,.82,sx,.88,sz+.45,matIvory);furniture.desks.push({top,position:new THREE.Vector3(sx,0,sz),seat:new THREE.Vector3(sx,0,sz)});box(1.15,.70,.65,sx,.43,sz+.45,matWall);
+    box(.65,.37,.08,sx,1.18,sz+.75,matInset);box(.54,.24,.018,sx,1.2,sz+.699,matLamp);
+    chair(sx,sz-.35);
+    box(.18,.13,.23,sx+.47,1.02,sz+.30,matCopper);
+  }
+  if(r.id==='workshop'){
+    for(let j=0;j<8;j++)box(.16,.72,.10,r.x+.45+j*.26,2.35,r.z+.15,j%2?matIvory:matCopper);
+    for(const z of [r.z+1.1,r.z+2.4]){box(.7,1.0,.8,r.x+.65,.5,z,matCopper);box(.56,.05,.66,r.x+.65,1.03,z,matIvory);}
+  }
+  if(r.id==='archive')for(const x of [r.x+.6,r.x+r.w-.6])for(let y=.5;y<4.5;y+=.65){box(.75,.1,3.7,x,y,r.z+2.1,matCopper);for(let k=0;k<8;k++)box(.65,.42,.30,x,y+.25,r.z+.5+k*.43,matIvory);}
+  if(r.id==='airlock'){furniture.airlockDoor=dynamicBox(2.55,3.5,.25,cx,1.75,r.z+.25,matCopper);box(.07,3.4,.30,cx,1.75,r.z+.41,matLamp);}
+  if(r.phase2){for(const dx of [-.7,.7])furniture.engine.push(dynamicBox(.75,3.1,1.3,cx+dx,1.55,r.z+2.0,matHull,lineDash));}
+  furniture.bench=r.id==='workshop'?furniture.desks[0]?.top:null;
+  furniture.lectern=r.id==='review'?furniture.desks[0]?.top:null;
+  if(furniture.lectern)furniture.lectern.rotation.x=-.12;
+  if(r.id==='archive'){
+    box(1.45,2.25,.9,cx,1.12,r.z+.6,matWall);
+    const hinge=new THREE.Group();hinge.position.set(cx-.61,1.12,r.z+1.08);interiorGroup.add(hinge);
+    const door=dynamicBox(1.22,2.04,.10,0,0,0,matCopper);interiorGroup.remove(door);hinge.add(door);door.position.set(.61,0,0);
+    furniture.archiveHinge=hinge;furniture.archiveDoor=door;
+  }
+  const light=new THREE.PointLight('#39d0ff',0,11,2);light.position.set(cx,2.6,cz);interiorGroup.add(light);
+  const practical=null; // The key and hemisphere light provide the fixed practical wash.
+  const view={eye:new THREE.Vector3(cx+.15,2.35,front+5.4),target:new THREE.Vector3(cx+.85,1.65,cz-.15)};
+  interiorRooms[r.id]={r,cx,cz,front,light,practical,furniture,view,doorway:new THREE.Vector3(cx,0,front+.6),signHome:new THREE.Vector3(cx,signLow?2.5:4.5,front+.35),screenMount:new THREE.Vector3(cx-3.2,4.45,r.z+1)};
 }
-scene.add(new THREE.AmbientLight('#39d0ff', .22));
-const key = new THREE.DirectionalLight('#cfe6ef', .9); key.position.set(-6, 12, 4); scene.add(key);
-const fill = new THREE.DirectionalLight('#39d0ff', .25); fill.position.set(8, 6, -8); scene.add(fill);
+// Foreground furniture puts the observer inside the same lived-in deck.
+for(const side of [-1,1]){
+  box(2.6,.8,1.5,side*11,.4,9.5,matWall);box(2.7,.15,1.6,side*11,.87,9.5,matIvory);
+  box(.85,.70,.85,side*15.5,.35,7.5,matCopper);box(.9,.08,.9,side*15.5,.74,7.5,matIvory);
+  for(const z of [6.8,11.5]){box(.12,1.0,.12,side*5.8,.5,z,matCopper);beam([side*5.8,1,z],[side*9.2,1,z],.08,matIvory);}
+}
+
+mergeStaticMeshes(interiorGroup,staticMeshes);
+return {group:interiorGroup,rooms:interiorRooms,solidOccluders};
+}
+function buildPhone(){
+  const group=new THREE.Group();group.name='phone-rooms';scene.add(group);const rooms={};
+  const floorMat=new THREE.MeshStandardMaterial({color:'#161d26',roughness:.9,metalness:.05});
+  const wallMat=new THREE.MeshStandardMaterial({color:'#141b22',roughness:.9});
+  const hullMat=new THREE.MeshStandardMaterial({color:'#0d1117',roughness:.95});
+  function block(w,h,d,x,y,z,mat,lines){const g=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(g,mat);m.position.set(x,y,z);group.add(m);if(lines){const l=new THREE.LineSegments(new THREE.EdgesGeometry(g),lines);l.position.copy(m.position);if(lines===lineDash)l.computeLineDistances();group.add(l);}return m;}
+  block(18,.18,12,0,-.12,0,hullMat);
+  for(const r of PHONE_ROOMS){
+    const cx=r.x+r.w/2,cz=r.z+r.d/2,front=r.z+r.d,lines=r.phase2?lineDash:lineCyan;
+    block(r.w-.12,.08,r.d-.12,cx,.04,cz,r.phase2?hullMat:floorMat,lines);
+    block(r.w,.55,.08,cx,.275,r.z,wallMat,lines);
+    block(.08,.55,r.d,r.x,.275,cz,wallMat,lines);
+    const light=new THREE.PointLight('#39d0ff',0,7,2);light.position.set(cx,1.6,cz);group.add(light);
+    for(const [sx,sz]of r.seats)if(!r.phase2&&r.id!=='airlock')block(.9,.42,.5,sx,.25,sz+.55,wallMat);
+    const point=new THREE.Vector3(cx,0,cz);
+    rooms[r.id]={r,cx,cz,front,light,practical:null,furniture:{desks:[],bench:null,lectern:null,airlockDoor:null,archiveDoor:null,archiveHinge:null,engine:[]},doorway:point.clone(),view:{target:point,eye:point.clone().add(CAM)},signHome:new THREE.Vector3(cx,1.15,r.z+.2),screenMount:null};
+  }
+  group.add(new THREE.AmbientLight('#39d0ff',.22));const key=new THREE.DirectionalLight('#cfe6ef',.9);key.position.set(-6,12,4);group.add(key);const fill=new THREE.DirectionalLight('#39d0ff',.25);fill.position.set(8,6,-8);group.add(fill);
+  return {group,rooms};
+}
+
+
+const desktopSet=buildInterior(),phoneSet=buildPhone();
+const interiorGroup=desktopSet.group;
+const stationShell={group:interiorGroup,tick(){}};
+interiorGroup.add(new THREE.AmbientLight('#a4bdca',.55));interiorGroup.add(new THREE.HemisphereLight('#bfe8ff','#4c3030',.70));
+const key=new THREE.DirectionalLight('#ffe4c1',2.3);key.position.set(-8,15,12);interiorGroup.add(key);
+Object.assign(key.shadow.camera,{left:-25,right:25,top:24,bottom:-24,near:.5,far:65});key.shadow.bias=-.00015;key.shadow.normalBias=.035;key.shadow.radius=3;key.shadow.autoUpdate=false;
+const fill=new THREE.DirectionalLight('#87cfff',.70);fill.position.set(8,6,-8);interiorGroup.add(fill);
+function requestShadowUpdate(){renderer.shadowMap.needsUpdate=true;key.shadow.needsUpdate=true;}
+function anchor(el,decorative){const wrapper=document.createElement('div');if(decorative)wrapper.setAttribute('aria-hidden','true');wrapper.appendChild(el);return wrapper;}
+const roomObjs={};
+let choreography=null;
+for(const r of ROOMS){
+  const el=document.createElement('button');el.type='button';el.className='chip-room'+(r.phase2?' phase2':'');
+  el.innerHTML=`<span class="name"><b>${r.n}</b>${r.name}</span><span class="state">${r.phase2?'phase 2 · inactive':'empty'}</span>`;
+  el.setAttribute('aria-label',`${r.n} ${r.name}: ${r.phase2?'phase 2 · inactive':'empty'}`);el.addEventListener('click',()=>follow(r.id));
+  const chip=new CSS2DObject(anchor(el));chip.center.set(.5,1);scene.add(chip);labels.domElement.appendChild(chip.element);
+  roomObjs[r.id]={chip,chipEl:el,occupied:new Set(),signMount:new THREE.Vector3()};
+}
+let profileReady=false;
+function selectStageProfile(next){
+  const changed=next!==renderProfile,phone=next==='phone';renderProfile=next;resolveEffects();ROOMS=phone?PHONE_ROOMS:DESKTOP_ROOMS;DOCK_GATE=phone?[2,-6.2]:[13.4,5];
+  const set=phone?phoneSet:desktopSet;desktopSet.group.visible=!phone;phoneSet.group.visible=phone;
+  for(const r of ROOMS){const o=roomObjs[r.id];Object.assign(o,set.rooms[r.id]);o.chip.position.copy(o.signHome);o.signMount.copy(o.signHome);}
+  camera=phone?phoneCamera:perspectiveCamera;labelCamera=camera.clone();setHome();
+  renderer.shadowMap.enabled=effects.shadows;key.castShadow=effects.shadows;
+  const mapSize=next==='desktop'?2048:1024;
+  if(key.shadow.mapSize.x!==mapSize){key.shadow.mapSize.set(mapSize,mapSize);if(key.shadow.map){key.shadow.map.dispose();key.shadow.map=null;}}
+  requestShadowUpdate();scene.environment=effects.environment?ensureEnvironment():null;
+  document.documentElement.dataset.renderProfile=next;
+  if(!profileReady){target.copy(HOME);cameraEye.copy(HOME_EYE);wantTarget.copy(target);wantEye.copy(cameraEye);}
+  if(changed&&profileReady){
+    const o=following&&roomObjs[following];target.copy(o?o.view.target:HOME);cameraEye.copy(o?o.view.eye:HOME_EYE);wantTarget.copy(target);wantEye.copy(cameraEye);zoom=wantZoom=phone&&following?1.9:1;cameraMotion=null;
+    // B recomputes every post and settles travel once after a profile change.
+  }
+}
+
+// A 64px-per-face nebula cubemap, generated once, is reflected by copper and glass.
+// It has the same violet/cyan family as the existing sky and carries no facts.
+let environmentTarget=null;
+function ensureEnvironment(){
+  if(environmentTarget)return environmentTarget.texture;
+  const envScene=new THREE.Scene();
+  const envMaterial=new THREE.ShaderMaterial({side:THREE.BackSide,
+    vertexShader:`varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`varying vec3 ray;
+      float hash(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+      void main(){vec3 p=normalize(ray);float cloud=.5+.5*sin(p.x*7.0+p.y*9.0+sin(p.z*13.0)*1.7);
+        float ribbon=pow(max(0.0,1.0-abs(p.y*.85+p.x*.48+sin(p.z*4.0)*.16)),3.0);
+        vec3 nebula=mix(vec3(.055,.015,.16),vec3(.22,.035,.16),cloud)*ribbon;
+        vec3 cyan=vec3(.065,.19,.25)*pow(max(0.0,dot(p,normalize(vec3(.4,.7,-.2)))),8.0);
+        float sun=pow(max(0.0,dot(p,normalize(vec3(-.4,.8,.25)))),64.0);
+        float star=step(.9975,hash(floor(p*110.0)))*.40;
+        gl_FragColor=vec4(vec3(.018,.026,.038)+nebula+cyan+vec3(.8,.61,.39)*sun+star,1.0);}`});
+  const envSphere=new THREE.Mesh(new THREE.SphereGeometry(20,24,16),envMaterial);envScene.add(envSphere);
+  const cube=new THREE.WebGLCubeRenderTarget(64,{type:THREE.HalfFloatType});
+  new THREE.CubeCamera(.1,30,cube).update(renderer,envScene);
+  const filter=new THREE.PMREMGenerator(renderer);environmentTarget=filter.fromCubemap(cube.texture);
+  cube.dispose();filter.dispose();envSphere.geometry.dispose();envMaterial.dispose();return environmentTarget.texture;
+}
+
+// Room light is already a word-derived state. The cone and its floor reflection
+// only echo that existing light; they never derive or introduce a status.
+function makeRoomAtmosphere(o){
+  const uniforms={ink:{value:o.light.color.clone()},power:{value:0}};
+  const coneMaterial=new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:false,side:THREE.FrontSide,blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 vUv;varying vec3 vNormal;varying vec3 vView;void main(){vUv=uv;vNormal=normalize(normalMatrix*normal);vec4 p=modelViewMatrix*vec4(position,1.0);vView=-p.xyz;gl_Position=projectionMatrix*p;}`,
+    fragmentShader:`uniform vec3 ink;uniform float power;varying vec2 vUv;varying vec3 vNormal;varying vec3 vView;
+      void main(){float soft=pow(abs(dot(normalize(vNormal),normalize(vView))),1.1);
+        float ends=smoothstep(.0,.18,vUv.y)*(1.0-smoothstep(.68,1.0,vUv.y));
+        float alpha=soft*ends*(.35+.65*vUv.y)*power*.065;
+        gl_FragColor=vec4(ink,alpha);}`});
+  const radius=Math.min(o.r.w,o.r.d)*.38;
+  const cone=new THREE.Mesh(new THREE.CylinderGeometry(.10,radius,1.65,16,1,true),coneMaterial);
+  cone.position.set(o.cx,.98,o.cz);cone.visible=false;cone.renderOrder=3;desktopSet.group.add(cone);
+  const reflectionMaterial=new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`uniform vec3 ink;uniform float power;varying vec2 vUv;
+      void main(){vec2 p=(vUv-.5)*2.0;float pool=exp(-dot(p,p)*5.5);
+        float seam=exp(-p.x*p.x*95.0-p.y*p.y*3.0)*.24;
+        float brush=.90+.10*sin(vUv.y*290.0);gl_FragColor=vec4(ink,(pool+seam)*brush*power*.09);}`});
+  const reflection=new THREE.Mesh(new THREE.PlaneGeometry(o.r.w*.90,o.r.d*.82),reflectionMaterial);
+  reflection.rotation.x=-Math.PI/2;reflection.position.set(o.cx,.087,o.cz);reflection.visible=false;reflection.renderOrder=2;desktopSet.group.add(reflection);
+  return {cone,reflection,uniforms};
+}
+for(const o of Object.values(desktopSet.rooms))if(!o.r.phase2)o.atmosphere=makeRoomAtmosphere(o);
+function updateRoomAtmosphere(o){
+  if(!o.atmosphere)return;
+  const {cone,reflection,uniforms}=o.atmosphere,lit=o.light.intensity>.02;
+  uniforms.ink.value.copy(o.light.color);uniforms.power.value=Math.min(1,o.light.intensity/4.5);
+  cone.visible=effects.volumes&&lit;reflection.visible=effects.reflection&&lit;
+}
 // Begin distant dreadnaught. A static, facts-free discovery below the station.
 function createDistantDreadnaught() {
   const ship=new THREE.Group();ship.name='distant-dreadnaught';
@@ -733,11 +945,18 @@ function createAmbientSky() {
       group.position.copy(viewCamera.position).addScaledVector(new THREE.Vector3(0,0,-1).applyQuaternion(viewCamera.quaternion),75);
       origin.copy(viewCamera.position);inverse.copy(group.quaternion).invert();
       const half=8.2, aspect=width/height;
+      group.scale.setScalar(viewCamera.isPerspectiveCamera?2*75*Math.tan(THREE.MathUtils.degToRad(viewCamera.fov/2))/16.4:1);
       uniforms.aspect.value=aspect;
       dreadnaught.position.set(half*aspect*.16,-11.0,-24);dreadnaught.scale.setScalar(width<=720?.68:1);
       for(const body of planets){const [x,y,z]=body.layout;body.orbit.position.set(half*aspect*x,y,z);body.orbit.visible=width>720||body===near||body===far||body===moon;}
       if(width<=720){near.orbit.position.set(-half*aspect*.95,1.1,-1);far.orbit.position.set(half*aspect*.78,2.9,-16);far.orbit.scale.setScalar(.48);}else far.orbit.scale.setScalar(1);
       starLayers[1].points.visible=width>720;
+      if(viewCamera.isPerspectiveCamera){
+        // Retained artworks occupy the glazed upper view and open end, not the floor.
+        near.orbit.position.set(-half*aspect*.70,4.8,-3);near.orbit.scale.setScalar(.82);
+        far.orbit.position.set(half*aspect*.67,5.8,-12);far.orbit.scale.setScalar(.8);
+        dreadnaught.position.set(half*aspect*.38,9.0,-20);dreadnaught.scale.setScalar(1.15);
+      }else near.orbit.scale.setScalar(1);
     },
     tick(milliseconds, still, viewCamera) {
       if(lastTime!==null&&!still)seconds+=Math.min(milliseconds-lastTime,1000)/1000;
@@ -746,7 +965,9 @@ function createAmbientSky() {
       // Only camera motion enters this backdrop; a wrapped field has no empty border.
       delta.copy(viewCamera.position).sub(origin).applyQuaternion(inverse);
       uniforms.pan.value.set(delta.x,delta.y);
-      uniforms.span.value.set((viewCamera.right-viewCamera.left)/viewCamera.zoom,(viewCamera.top-viewCamera.bottom)/viewCamera.zoom);
+      const spanY=viewCamera.isPerspectiveCamera?2*75*Math.tan(THREE.MathUtils.degToRad(viewCamera.fov/2))/viewCamera.zoom:(viewCamera.top-viewCamera.bottom)/viewCamera.zoom;
+      uniforms.span.value.set(spanY*(innerWidth/innerHeight),spanY);
+      if(viewCamera.isPerspectiveCamera){group.quaternion.copy(viewCamera.quaternion);group.position.copy(viewCamera.position).addScaledVector(new THREE.Vector3(0,0,-1).applyQuaternion(viewCamera.quaternion),75);}
     }
   };
 }
@@ -758,69 +979,677 @@ ambientSky.place(camera,innerWidth,innerHeight);
 document.body.append(labels.domElement);
 // End ambient space.
 
-// post: one bloom pass with a threshold that catches only the edge lines and the state lights
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 1.1, .5, .32);
-if (!reduced) composer.addPass(bloom);
-composer.addPass(new OutputPass());
-function setMotion(r) { reduced = r; if (reduced) composer.removePass(bloom); else if (!composer.passes.includes(bloom)) composer.insertPass(bloom, 1); document.documentElement.dataset.motion = reduced ? 'reduced' : 'full'; document.documentElement.dataset.bloom = composer.passes.includes(bloom) ? 'on' : 'off'; }
-rmq.addEventListener('change', e => setMotion(e.matches));
-setMotion(rmq.matches);
-
-function layoutHud() {
-  const top = document.querySelector('.hud.top').offsetHeight, bottom = document.querySelector('.hud.bottom').offsetHeight;
-  if (top === layoutHud.top && bottom === layoutHud.bottom) return;
-  layoutHud.top = top; layoutHud.bottom = bottom;
-  document.documentElement.style.setProperty('--hudtop', (top + 8) + 'px'); document.documentElement.style.setProperty('--hudbottom', (bottom + 8) + 'px');
+// Optional post costs are isolated. DoF is a measured candidate at ?dof=1;
+// it is never allocated or rendered on the phone or under reduced motion.
+const composer=new EffectComposer(renderer);
+const renderPass=new RenderPass(scene,camera);composer.addPass(renderPass);
+let dof=null;
+const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.28,.28,.9);
+composer.addPass(bloom);const outputPass=new OutputPass();composer.addPass(outputPass);
+// Opt-in bloom uses half-dimension targets. ?bloom=1&bloomScale=1 restores
+// full targets; the phone always keeps its original targets and bloom setting.
+function bloomTargetScale(){return renderProfile==='phone'||Q.get('bloomScale')==='1'?1:.5;}
+function syncPost(){
+  const phone=renderProfile==='phone';
+  bloom.strength=phone?1.1:.28;bloom.radius=phone?.5:.28;bloom.threshold=phone?.32:.9;
+  bloom.enabled=!reduced&&(phone||effects.bloom);
+  if(Q.get('dof')==='1'&&!phone&&!reduced&&!dof){dof=new BokehPass(scene,camera,{focus:10,aperture:.001,maxblur:.004});composer.insertPass(dof,1);}
+  if(dof){dof.camera=camera;dof.enabled=!phone&&!reduced&&profileReady&&Boolean(following);dof.uniforms.focus.value=cameraEye.distanceTo(target);dof.uniforms.aspect.value=camera.aspect;}
+  document.documentElement.dataset.bloom=bloom.enabled?'on':'off';
 }
-function resize() {
-  layoutHud();
-  const w = stage.clientWidth, h = stage.clientHeight, aspect = w / h, half = 8.2;
-  if (!w || !h) return;   // AUDIT-CDH-0013 F2: the stage is hidden under calm; sizing it now would write NaN bounds
-  camera.left = -half * aspect; camera.right = half * aspect; camera.top = half; camera.bottom = -half; camera.updateProjectionMatrix();
-  ambientSky.place(camera,w,h);
-  renderer.setSize(w, h, false); composer.setSize(w, h); labels.setSize(w, h); bloom.setSize(w, h);
+function setMotion(value){reduced=value;syncPost();document.documentElement.dataset.motion=reduced?'reduced':'full';if(reduced&&profileReady){setPaused(true);settleCamera(performance.now());choreography?.tick();logicView?.settle();requestShadowUpdate();}}
+rmq.addEventListener('change',e=>setMotion(e.matches));
+function layoutHud(){const top=document.querySelector('.hud.top').offsetHeight,bottom=document.querySelector('.hud.bottom').offsetHeight;if(top===layoutHud.top&&bottom===layoutHud.bottom)return;layoutHud.top=top;layoutHud.bottom=bottom;document.documentElement.style.setProperty('--hudtop',(top+8)+'px');document.documentElement.style.setProperty('--hudbottom',(bottom+8)+'px');}
+function resize(){
+  layoutHud();const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;
+  selectStageProfile(profileFor(w));const aspect=w/h,half=8.2;
+  perspectiveCamera.aspect=aspect;perspectiveCamera.updateProjectionMatrix();
+  phoneCamera.left=-half*aspect;phoneCamera.right=half*aspect;phoneCamera.top=half;phoneCamera.bottom=-half;phoneCamera.updateProjectionMatrix();
+  camera.position.copy(cameraEye);camera.lookAt(target);camera.updateMatrixWorld();labelCamera.copy(camera);
+  renderPass.camera=camera;ambientSky.place(camera,w,h);
+  renderer.setSize(w,h,false);composer.setSize(w,h);labels.setSize(w,h);
+  const bloomScale=bloomTargetScale();bloom.setSize(w*bloomScale,h*bloomScale);syncPost();logicView?.resize();
+  if(profileReady){const snap=snapshot(clock);renderPane(snap);logicView?.sync(snap);}
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize',resize);resize();setMotion(rmq.matches);
 
 // pan, zoom, follow
 let drag = null;
 const gl = renderer.domElement;
 gl.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, t: wantTarget.clone() }; gl.setPointerCapture(e.pointerId); });
-gl.addEventListener('pointermove', e => { if (!drag) return; const k = (camera.right - camera.left) / stage.clientWidth / zoom; const dx = (e.clientX - drag.x) * k, dy = (e.clientY - drag.y) * k; const right = new THREE.Vector3(1, 0, -1).normalize(), fwd = new THREE.Vector3(-1, 0, -1).normalize(); wantTarget.copy(drag.t).addScaledVector(right, -dx).addScaledVector(fwd, -dy); following = null; travelCamera(); setFollowing(); });
+gl.addEventListener('pointermove', e => { if (!drag) return; const k=camera.isPerspectiveCamera?2*cameraEye.distanceTo(target)*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/stage.clientHeight/zoom:(camera.right-camera.left)/stage.clientWidth/zoom; const dx = (e.clientX - drag.x) * k, dy = (e.clientY - drag.y) * k; const right = new THREE.Vector3(1, 0, -1).normalize(), fwd = new THREE.Vector3(-1, 0, -1).normalize(); wantTarget.copy(drag.t).addScaledVector(right, -dx).addScaledVector(fwd, -dy); wantEye.copy(cameraEye).add(wantTarget.clone().sub(target));following = null; travelCamera(); setFollowing(); });
 gl.addEventListener('pointerup', () => { drag = null; });
 gl.addEventListener('wheel', e => { e.preventDefault(); wantZoom = Math.min(3, Math.max(.6, wantZoom * (e.deltaY > 0 ? .9 : 1.1))); travelCamera(); }, { passive: false });
 let following = null;
-function follow(id) { const o = roomObjs[id]; if (!o) return; following = id; wantTarget.set(o.cx, 0, o.cz); wantZoom = 1.9; travelCamera(); setFollowing(); }
-function unfollow() { following = null; wantTarget.copy(HOME); wantZoom = 1; travelCamera(); setFollowing(); }
+function follow(id){const o=roomObjs[id];if(!o)return;following=id;wantTarget.copy(o.view.target);wantEye.copy(o.view.eye);wantZoom=renderProfile==='phone'?1.9:1;travelCamera();setFollowing();}
+function unfollow(){following=null;wantTarget.copy(HOME);wantEye.copy(HOME_EYE);wantZoom=1;travelCamera();setFollowing();}
 function setFollowing() {
   for (const o of Object.values(roomObjs)) o.chipEl.classList.toggle('on', o.r.id === following);
   const f = document.getElementById('following');
   f.innerHTML = following ? `${roomObjs[following].r.name} <span style="color:var(--dim)">· Esc back</span>` : `the whole deck <span style="color:var(--dim)">· 1–7 pick a room · Esc back</span>`;
-  renderPane();
+  if(profileReady){const snap=snapshot(clock);renderPane(snap);logicView?.sync(snap);}
 }
+
+// ---------------------------------------------------------------- crew choreography
+// CDH-0033 B: exact SVG cast, authored promenade legs and word-derived props.
+function createStationChoreography({
+  THREE, roomObjs, MOTION, easeOut, scene, requestShadowUpdate,
+  getDockGate, getMotionClock, getViewState, getCamera, getRenderCamera, getViewport, getOccluders
+}) {
+  const people = new Map();
+  const mirrors = new Map();
+  const departures = [];
+  const right = new THREE.Vector3();
+  const direction = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  const projected = new THREE.Vector3();
+  const sightRay = new THREE.Ray();
+  const sightTarget = new THREE.Vector3();
+  const sightHit = new THREE.Vector3();
+  const cameraUp = new THREE.Vector3();
+  const floorY = .12;
+  const maxLegDistance = 3;
+  const nativeFacing = {builder: -1, reviewer: 1, arbiter: 1, guard: 1, scribe: -1, michou: 1, stranger: 1};
+  let previousReduced = null;
+  let previousProfile = null;
+  let previousCalm = null;
+
+  const colors = {
+    live: new THREE.Color('#39d0ff'),
+    amber: new THREE.Color('#ffb02e'),
+    refused: new THREE.Color('#ff3d7f')
+  };
+
+  function gatePoint() {
+    const gate = getDockGate();
+    return gate?.isVector3
+      ? new THREE.Vector3(gate.x, floorY, gate.z)
+      : new THREE.Vector3(gate[0], floorY, gate[1]);
+  }
+
+  function doorwayPoint(room) {
+    const o = roomObjs[room];
+    return o.doorway?.isVector3
+      ? new THREE.Vector3(o.doorway.x, floorY, o.doorway.z)
+      : new THREE.Vector3(o.cx, floorY, o.r.z + o.r.d + .65);
+  }
+
+  function seatPoint(room, seat, actor) {
+    const o = roomObjs[room], desk = o.furniture?.desks?.[seat];
+    const p = o.r.seats[seat] || o.r.seats[0];
+    const home = desk?.seat?.isVector3 ? desk.seat.clone() : new THREE.Vector3(p[0], 0, p[1]);
+    home.y = getViewState().profile === 'phone' ? 0 : floorY;
+    if (getViewState().profile !== 'phone' && desk) {
+      // The exact builder has a floor-length jackhammer. Stand beside the bench
+      // with boots and tool on the floor, rather than raising both onto its top.
+      if (actor === 'builder') { home.x += 1.06; home.z += .40; }
+      else home.z -= .32; // The chair is behind the real worktop.
+    }
+    return home;
+  }
+
+  function waypoint(name, position, authored = true) { return {name, position, authored}; }
+
+  function distinctPoints(points) {
+    return points.filter((p, i) => !i || p.position.distanceToSquared(points[i - 1].position) > .001);
+  }
+
+  function walkingSteps(points) {
+    const steps = [points[0]];
+    for (let i = 1; i < points.length; i++) {
+      const from = points[i - 1], to = points[i];
+      const count = Math.max(1, Math.ceil(from.position.distanceTo(to.position) / maxLegDistance));
+      for (let n = 1; n < count; n++) steps.push(waypoint(`${from.name}-to-${to.name}-step-${n}`,
+        new THREE.Vector3().lerpVectors(from.position, to.position, n / count), false));
+      steps.push(to);
+    }
+    return steps;
+  }
+
+  function routeToPost(room, seat, actor) {
+    const gate = gatePoint(), door = doorwayPoint(room), post = seatPoint(room, seat, actor);
+    // The open concourse runs in front of all seven bays. Its two approach
+    // bends keep arrivals out of neighboring walls and through the actual door.
+    const laneZ = Math.max(gate.z - 3.7, door.z + 2.1);
+    const thresholdZ = door.z - 1.0;
+    return walkingSteps(distinctPoints([
+      waypoint('dock', gate),
+      waypoint('concourse', new THREE.Vector3(gate.x, floorY, laneZ)),
+      waypoint(`${room}-approach`, new THREE.Vector3(door.x, floorY, laneZ)),
+      waypoint(`${room}-door`, door),
+      waypoint(`${room}-aisle`, new THREE.Vector3(door.x, floorY, thresholdZ)),
+      waypoint(`${room}-post-approach`, new THREE.Vector3(post.x, floorY, thresholdZ)),
+      waypoint(`${room}-post`, post)
+    ]));
+  }
+
+  function beginRoute(person, route, leaving = false) {
+    person.route = distinctPoints(route);
+    person.routeStart = getMotionClock();
+    person.phase = leaving ? 'leaving' : 'arriving';
+    person.routeDirection = leaving ? 'exit' : 'entry';
+    person.object.position.copy(person.route[0].position);
+    posture(person, 'walking');
+    person.occlusion.style.clipPath = 'none';
+    person.pose.style.setProperty('--crew-post-y', '0px');
+    person.clip = null; person.lift = null;
+  }
+
+  function posture(person, name) {
+    if (person.posture === name) return;
+    person.posture = name;
+    person.poseChangedAt = getMotionClock();
+    person.pose.dataset.posture = name;
+    setLean(person);
+  }
+
+  function setLean(person) {
+    const angle = person.posture === 'lectern' ? 6 : person.posture === 'bench' ? 2 : 0;
+    person.pose.style.setProperty('--crew-post-lean', `${angle * person.facing}deg`);
+  }
+
+  function face(person, toward) {
+    direction.copy(toward).sub(person.object.position);
+    const horizontal = direction.dot(right);
+    if (Math.abs(horizontal) < .025) return;
+    const facing = horizontal > 0 ? 1 : -1;
+    if (facing === person.facing) return;
+    person.facing = facing;
+    person.facingNode.style.setProperty('--crew-turn', facing === nativeFacing[person.actor] ? '0deg' : '180deg');
+    setLean(person);
+  }
+
+  function postPose(person) {
+    if (person.actor === 'builder') return 'bench';
+    if (person.actor === 'reviewer' || person.actor === 'arbiter') return 'lectern';
+    if (person.actor === 'guard') return 'standing';
+    return 'seated';
+  }
+
+  function atPost(person) {
+    person.object.position.copy(person.home);
+    person.route = null;
+    person.routeDirection = null;
+    person.phase = 'post';
+    posture(person, postPose(person));
+  }
+
+  function setAnimated(person, animated) {
+    if (person.animated === animated) return;
+    person.animated = animated;
+    person.svg.classList.toggle('is-animated', animated);
+  }
+
+  function removePerson(person, reason = 'detached') {
+    if (reason === 'departed' || reason === 'historical') {
+      departures.push({id: person.owner.id || person.actor, reason, at: getMotionClock(), position: person.object.position.toArray()});
+      if (departures.length > 8) departures.shift();
+    }
+    scene.remove(person.object);
+    person.object.element.remove();
+    people.delete(person.owner);
+  }
+
+  function attach(owner, {actor, room, seat = 0, historical = false, arrival = true, persistent = false}) {
+    const prior = people.get(owner);
+    if (prior) removePerson(prior);
+    const occlusion = document.createElement('div');
+    occlusion.className = 'crew-occlusion';
+    const pose = document.createElement('div');
+    pose.className = 'crew-pose';
+    const facingNode = document.createElement('div');
+    facingNode.className = 'crew-facing';
+    owner.svg.replaceWith(occlusion);
+    facingNode.append(owner.svg);
+    pose.append(facingNode);
+    occlusion.append(pose);
+    const person = {
+      owner, actor, room, seat, occlusion, pose, facingNode, svg: owner.svg,
+      object: owner.obj, home: seatPoint(room, seat, actor), phase: 'post',
+      route: null, routeStart: 0, routeDirection: null, posture: null,
+      facing: nativeFacing[actor], animated: null, persistent,
+      hydratedAtAttach: historical, attachedAt: getMotionClock(), poseChangedAt: getMotionClock(),
+      desk: null, topCorners: null, clip: null, lift: null,
+      paintVisible: true, sightline: null
+    };
+    owner.el.dataset.crewId = owner.id || `fixture:${actor}`;
+    owner.el.dataset.room = room;
+    people.set(owner, person);
+    const view = getViewState();
+    if (!arrival || historical || view.reduced || view.calm || view.profile === 'phone') atPost(person);
+    else beginRoute(person, routeToPost(room, seat, actor));
+    preparePost(person);
+    setAnimated(person, !view.reduced && !view.calm && view.profile !== 'phone');
+    return person;
+  }
+
+  function retire(owner) {
+    const person = people.get(owner);
+    if (!person) return;
+    if (person.phase === 'arriving') advanceRoute(person, getMotionClock());
+    const view = getViewState();
+    if (owner.historical || view.reduced || view.calm || view.profile === 'phone') {
+      removePerson(person, owner.historical ? 'historical' : 'departed'); return;
+    }
+    // A short-lived run can finish on its way in. Retrace only the route already
+    // reached, rather than walking through its unvisited room before departing.
+    let route;
+    if (person.phase === 'arriving' && person.route) {
+      const leg = Math.min(person.route.length - 2,
+        Math.floor((getMotionClock() - person.routeStart) / MOTION.travel));
+      route = [waypoint('turnaround', person.object.position.clone()), ...person.route.slice(0, leg + 1).reverse()];
+    } else {
+      route = [waypoint(`${person.room}-post`, person.object.position.clone()),
+        ...routeToPost(person.room, person.seat, person.actor).reverse().slice(1)];
+    }
+    beginRoute(person, route, true);
+  }
+
+  function detach(owner) {
+    const person = people.get(owner);
+    if (person) removePerson(person);
+  }
+
+  function advanceRoute(person, now) {
+    const route = person.route;
+    if (!route) return;
+    const elapsed = Math.max(0, now - person.routeStart);
+    const leg = Math.floor(elapsed / MOTION.travel);
+    if (leg >= route.length - 1) {
+      person.object.position.copy(route.at(-1).position);
+      if (person.phase === 'leaving') removePerson(person, 'departed');
+      else atPost(person);
+      return;
+    }
+    const progress = (elapsed - leg * MOTION.travel) / MOTION.travel;
+    person.object.position.lerpVectors(route[leg].position, route[leg + 1].position, easeOut(progress));
+    // Foot placement changes only. The SVG still uses its documented mode.
+    person.object.position.y += .035 * Math.sin(progress * Math.PI * 4) ** 2;
+    face(person, route[leg + 1].position);
+  }
+
+  function workTarget(person, out) {
+    const o = roomObjs[person.room], desk = o.furniture?.desks?.[person.seat];
+    // A's desk.position is the seat, not the work surface. Use the real mesh.
+    if (desk?.top) return desk.top.getWorldPosition(out);
+    out.copy(person.home); out.z += .55; return out;
+  }
+
+  function preparePost(person) {
+    person.desk = roomObjs[person.room].furniture?.desks?.[person.seat] || null;
+    person.topCorners = null; person.clip = null; person.lift = null;
+    if (!person.desk?.top || person.actor === 'builder') return;
+    const top = person.desk.top, dimensions = top.geometry.parameters;
+    top.updateWorldMatrix(true, false);
+    person.topCorners = [-1, 1].flatMap(x => [-1, 1].map(z =>
+      new THREE.Vector3(x * dimensions.width / 2, dimensions.height / 2, z * dimensions.depth / 2).applyMatrix4(top.matrixWorld)));
+  }
+
+  function placeAtWorktop(person, camera, viewport) {
+    if (!person.topCorners || person.phase !== 'post') return;
+    const {width, height, scale} = viewport;
+    projected.copy(person.object.position).project(camera);
+    const anchorX = (projected.x + 1) * width / 2, anchorY = (1 - projected.y) * height / 2;
+    // Seat height raises the original body behind the desk; the lower drawing
+    // is occluded by that desk, not redrawn into invented legs or a new mode.
+    const seatHeight = person.posture === 'lectern' ? .36 : .48;
+    projected.copy(person.object.position); projected.y += seatHeight; projected.project(camera);
+    const lift = ((1 - projected.y) * height / 2 - anchorY) / scale;
+    let left = Infinity, rightEdge = -Infinity, front = -Infinity;
+    for (const corner of person.topCorners) {
+      projected.copy(corner).project(camera);
+      left = Math.min(left, (projected.x + 1) * width / 2);
+      rightEdge = Math.max(rightEdge, (projected.x + 1) * width / 2);
+      front = Math.max(front, (1 - projected.y) * height / 2);
+    }
+    const x0 = ((left - anchorX) / scale + 36).toFixed(1);
+    const x1 = ((rightEdge - anchorX) / scale + 36).toFixed(1);
+    const cut = ((front - anchorY) / scale + 72 * .92).toFixed(1);
+    // A bottom notch is the desk's projected occlusion. The silhouette remains
+    // intact above and beside the real tabletop, including hats and props.
+    const clip = `polygon(-200px -200px,272px -200px,272px 272px,${x1}px 272px,${x1}px ${cut}px,${x0}px ${cut}px,${x0}px 272px,-200px 272px)`;
+    if (clip !== person.clip) { person.occlusion.style.clipPath = clip; person.clip = clip; }
+    const value = `${lift.toFixed(2)}px`;
+    if (value !== person.lift) { person.pose.style.setProperty('--crew-post-y', value); person.lift = value; }
+  }
+
+  function paceGuard(person, now) {
+    const legTime = MOTION.travel * 4;
+    const phase = (now % (legTime * 2)) / legTime;
+    const forward = phase < 1;
+    const p = forward ? phase : 2 - phase;
+    const extent = Math.min(.85, roomObjs[person.room].r.w * .22);
+    person.object.position.copy(person.home);
+    person.object.position.x += -extent + 2 * extent * easeOut(p);
+    person.object.position.y += .025 * Math.sin(p * Math.PI * 6) ** 2;
+    point.copy(person.object.position); point.x += forward ? 1 : -1;
+    face(person, point);
+    posture(person, 'walking');
+  }
+
+  function findBlocker(target, camera) {
+    if (getViewState().profile === 'phone') return null;
+    camera.getWorldPosition(sightRay.origin);
+    sightRay.direction.copy(target).sub(sightRay.origin);
+    const length = sightRay.direction.length();
+    if (length < .001) return null;
+    sightRay.direction.multiplyScalar(1 / length);
+    let blocker = null, nearest = length - .005;
+    // Seven bays have 54 fixed solid bounds. No scene traversal or raycaster
+    // allocation is required, and the open front/concourse remains a sightline.
+    for (const solid of getOccluders()) {
+      if (!sightRay.intersectBox(solid.bounds, sightHit)) continue;
+      const distance = sightRay.origin.distanceTo(sightHit);
+      if (distance < nearest) { blocker = solid; nearest = distance; }
+    }
+    return blocker ? {solid: blocker, distance: nearest} : null;
+  }
+
+  function hasSightline(target, camera) { return !findBlocker(target, camera); }
+
+  function setPaintVisible(person, visible) {
+    if (visible === person.paintVisible) return;
+    person.paintVisible = visible;
+    // Hide the inner crew wrapper. CSS2DRenderer owns the outer display, and
+    // a bubble's explicit visibility must not escape a blocked parent.
+    person.owner.el.style.display = visible ? '' : 'none';
+    person.owner.el.style.visibility = visible ? '' : 'hidden';
+  }
+
+  function placeVisibility(person, camera, viewport) {
+    projected.copy(person.object.position).applyMatrix4(camera.matrixWorldInverse);
+    const worldPerPixel = camera.isPerspectiveCamera
+      ? 2 * Math.max(.01, -projected.z) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / camera.zoom / viewport.height
+      : (camera.top - camera.bottom) / camera.zoom / viewport.height;
+    cameraUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    const upperBodyPixels = (36 - parseFloat(person.lift || 0)) * viewport.scale;
+    sightTarget.copy(person.object.position).addScaledVector(cameraUp, upperBodyPixels * worldPerPixel);
+    const hit = findBlocker(sightTarget, camera);
+    setPaintVisible(person, !hit);
+    if (!person.sightline) person.sightline = {origin: new THREE.Vector3(), target: new THREE.Vector3(), solid: null, distance: 0, blockerDistance: null};
+    person.sightline.origin.copy(sightRay.origin); person.sightline.target.copy(sightTarget);
+    person.sightline.solid = hit?.solid || null;
+    person.sightline.distance = sightRay.origin.distanceTo(sightTarget);
+    person.sightline.blockerDistance = hit?.distance ?? null;
+  }
+
+  function collectMaterials(node) {
+    const materials = new Set();
+    if (!node) return [];
+    const visit = object => {
+      if (!object) return;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (material?.emissive) materials.add(material);
+      }
+    };
+    if (Array.isArray(node)) node.forEach(child => child?.traverse ? child.traverse(visit) : visit(child));
+    else if (node.traverse) node.traverse(visit);
+    else visit(node);
+    return [...materials].map(material => ({
+      material, base: material.emissive.clone(), intensity: material.emissiveIntensity
+    }));
+  }
+
+  function emissive(entries, color, amount, strength) {
+    for (const entry of entries) {
+      entry.material.emissive.copy(entry.base).lerp(color, amount);
+      entry.material.emissiveIntensity = entry.intensity + (strength - entry.intensity) * amount;
+    }
+  }
+
+  function prepareRoom(o) {
+    if (mirrors.has(o.r.id)) return mirrors.get(o.r.id);
+    const furniture = o.furniture || {};
+    const state = {
+      o, bench: collectMaterials(furniture.bench), lectern: collectMaterials(furniture.lectern),
+      door: collectMaterials(furniture.airlockDoor), vault: collectMaterials(furniture.archiveDoor),
+      engine: collectMaterials(furniture.engine), hinge: furniture.archiveHinge,
+      hingeRest: furniture.archiveHinge?.rotation.y || 0,
+      current: [0, 0, 0, 0], from: [0, 0, 0, 0], want: [0, 0, 0, 0],
+      start: 0, moving: false, flashStart: 0, source: null, initialized: false
+    };
+    mirrors.set(o.r.id, state);
+    return state;
+  }
+
+  function paintRoom(state, now, still) {
+    const [working, transient, refused, open] = state.current;
+    emissive(state.bench, colors.live, working, .34);
+    emissive(state.lectern, colors.amber, transient, .42);
+    const pulse = refused ? (still ? 1 : .66 + .34 * Math.cos((now - state.flashStart) / MOTION.travel * Math.PI * 2)) : 0;
+    emissive(state.door, colors.refused, refused * pulse, .68);
+    emissive(state.vault, colors.live, open, .15);
+    if (state.hinge) {
+      const angle = state.hingeRest + open * 1.05;
+      if (Math.abs(state.hinge.rotation.y - angle) > .00001) {
+        state.hinge.rotation.y = angle;
+        requestShadowUpdate();
+      }
+    }
+    if (state.o.r.phase2) {
+      state.o.light.intensity = 0;
+      if (state.o.practical) state.o.practical.intensity = 0;
+      for (const entry of state.engine) entry.material.emissiveIntensity = 0;
+    }
+  }
+
+  function mirror(snap) {
+    const view = getViewState(), now = getMotionClock();
+    if (view.profile === 'phone') return;
+    for (const room of snap.rooms) {
+      const state = prepareRoom(roomObjs[room.r.id]);
+      const want = [
+        room.r.id === 'workshop' && room.here.some(x => x.word === 'working') ? 1 : 0,
+        room.r.id === 'review' && room.here.some(x => x.word === 'transient') ? 1 : 0,
+        room.r.id === 'airlock' && room.state.startsWith('refused ·') ? 1 : 0,
+        room.r.id === 'archive' && room.dispatch?.speaker === 'kgme.sync' && room.dispatch.kind === 'outcome' ? 1 : 0
+      ];
+      state.source = {
+        snapshotAt: snap.now, state: room.state,
+        rows: room.here.map(x => ({id: x.run.id, word: x.word})),
+        dispatch: room.dispatch ? {id: room.dispatch.id, speaker: room.dispatch.speaker, kind: room.dispatch.kind, ts: room.dispatch.ts} : null
+      };
+      // The first snapshot is the hydrated scene. A past sync/refusal does not
+      // replay a door tween or pulse just because this renderer has attached.
+      if (!state.initialized) {
+        state.current = want.slice(); state.from = want.slice(); state.want = want;
+        state.initialized = true; state.moving = false; state.flashStart = now;
+        paintRoom(state, now, view.reduced || view.calm); continue;
+      }
+      if (want.some((value, index) => value !== state.want[index])) {
+        if (want[2] && !state.want[2]) state.flashStart = now;
+        state.from = state.current.slice(); state.want = want;
+        state.start = now; state.moving = !view.reduced && !view.calm;
+        if (view.reduced || view.calm) state.current = want.slice();
+      }
+      if (view.reduced || view.calm || !state.moving) paintRoom(state, now, view.reduced || view.calm);
+    }
+  }
+
+  function tick() {
+    const view = getViewState(), now = getMotionClock();
+    const profileChanged = previousProfile !== view.profile;
+    if (profileChanged) {
+      for (const person of people.values()) {
+        if (previousProfile !== null && person.phase === 'leaving') { removePerson(person, 'departed'); continue; }
+        person.home.copy(seatPoint(person.room, person.seat, person.actor));
+        person.object.center.set(view.profile === 'phone' ? .5 : 0, view.profile === 'phone' ? .5 : 0);
+        preparePost(person);
+        if (previousProfile !== null) atPost(person);
+        person.occlusion.style.clipPath = 'none';
+        person.pose.style.setProperty('--crew-post-y', '0px');
+        if (view.profile === 'phone') { setPaintVisible(person, true); person.sightline = null; }
+      }
+    }
+    // After the one profile-entry settlement, the phone does no route, pose,
+    // fixture or material animation loop. New arrivals attach at their posts.
+    if (view.profile === 'phone') {
+      if (profileChanged) {
+        for (const person of people.values()) {
+          setAnimated(person, false);
+          person.pose.dataset.posture = 'standing';
+          if (person.phase === 'leaving') removePerson(person, 'departed');
+          else atPost(person);
+        }
+      }
+      previousProfile = 'phone'; previousReduced = view.reduced; previousCalm = view.calm; return;
+    }
+    previousProfile = view.profile;
+    // The wall never accumulates unfinished journeys. New events attach and
+    // settle directly while it is shown, and reopening has no stale travel.
+    if (view.calm) {
+      if (previousCalm !== true) {
+        for (const person of people.values()) {
+          setAnimated(person, false);
+          if (person.phase === 'leaving') removePerson(person, 'departed');
+          else atPost(person);
+        }
+        for (const state of mirrors.values()) {
+          state.current = state.want.slice(); state.moving = false;
+          paintRoom(state, now, true);
+        }
+      }
+      previousCalm = true; previousReduced = view.reduced; return;
+    }
+    previousCalm = false;
+    const full = !view.reduced && !view.calm && view.profile !== 'phone';
+    const camera = getCamera(), renderCamera = getRenderCamera(), viewport = getViewport();
+    right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    const settle = view.reduced && previousReduced !== true;
+    previousReduced = view.reduced;
+    for (const person of people.values()) {
+      setAnimated(person, full);
+      if (settle) {
+        if (person.phase === 'leaving') { removePerson(person, 'departed'); continue; }
+        atPost(person);
+      }
+      if (person.route && !view.reduced) advanceRoute(person, now);
+      if (!people.has(person.owner)) continue;
+      if (person.phase === 'post') {
+        if (person.actor === 'guard' && !view.reduced) paceGuard(person, now);
+        else if (person.actor === 'michou' && view.following) {
+          const room = roomObjs[view.following]; point.set(room.cx, floorY, room.cz); face(person, point);
+        } else {
+          face(person, workTarget(person, point));
+          posture(person, postPose(person));
+        }
+        placeAtWorktop(person, camera, viewport);
+      }
+      placeVisibility(person, renderCamera, viewport);
+    }
+    if (view.calm || view.profile === 'phone') return;
+    for (const state of mirrors.values()) {
+      if (view.reduced) {
+        if (state.moving || settle) { state.current = state.want.slice(); state.moving = false; paintRoom(state, now, true); }
+        continue;
+      }
+      if (state.moving) {
+        const p = Math.min(1, Math.max(0, (now - state.start) / MOTION.state));
+        const e = easeOut(p);
+        for (let i = 0; i < 4; i++) state.current[i] = state.from[i] + (state.want[i] - state.from[i]) * e;
+        if (p === 1) state.moving = false;
+        paintRoom(state, now, false);
+      } else if (state.current[2]) paintRoom(state, now, false);
+    }
+  }
+
+  function reset() {
+    for (const person of [...people.values()]) {
+      if (person.persistent) atPost(person);
+      else removePerson(person);
+    }
+    for (const state of mirrors.values()) {
+      state.current.fill(0); state.from.fill(0); state.want.fill(0); state.moving = false;
+      state.initialized = false; state.source = null;
+      paintRoom(state, getMotionClock(), true);
+    }
+    departures.length = 0;
+    previousReduced = null; previousProfile = null; previousCalm = null;
+  }
+
+  function freezeCopy(value) {
+    if (!value || typeof value !== 'object') return value;
+    for (const item of Object.values(value)) freezeCopy(item);
+    return Object.freeze(value);
+  }
+
+  function diagnostics() {
+    const now = getMotionClock();
+    const crew = [...people.values()].map(person => {
+      const route = person.route;
+      const leg = route ? Math.min(route.length - 2, Math.max(0, Math.floor((now - person.routeStart) / MOTION.travel))) : -1;
+      const active = leg >= 0 ? {index: leg, name: `${route[leg].name}-to-${route[leg + 1].name}`,
+        from: route[leg].position.toArray(), to: route[leg + 1].position.toArray(),
+        progress: Math.min(1, Math.max(0, (now - person.routeStart - leg * MOTION.travel) / MOTION.travel))} : null;
+      return {
+        id: person.owner.id || `fixture:${person.actor}`, actor: person.actor, room: person.room,
+        fixture: person.persistent, position: person.object.position.toArray(), phase: person.phase,
+        routeDirection: person.routeDirection, activeLeg: active,
+        route: route ? route.map(p => ({name: p.name, position: p.position.toArray(), authored: p.authored})) : [],
+        routeDuration: route ? Math.max(0, route.length - 1) * MOTION.travel : 0,
+        destination: route ? route.at(-1).position.toArray() : person.home.toArray(),
+        hydratedAtAttach: person.hydratedAtAttach, historical: Boolean(person.owner.historical),
+        settled: person.phase === 'post', seat: person.seat,
+        settledSeat: person.phase === 'post' ? person.home.toArray() : null,
+        posture: person.posture, facing: person.facing, mode: person.svg.getAttribute('class').match(/mode-(\S+)/)?.[1] || null,
+        animated: person.animated, poseClock: now, poseChangedAt: person.poseChangedAt,
+        routeStartedAt: person.routeStart, attachedAt: person.attachedAt,
+        postLift: person.lift, tabletopOcclusion: Boolean(person.clip),
+        paintVisible: person.paintVisible,
+        sightline: person.sightline ? {blocked: Boolean(person.sightline.solid),
+          blocker: person.sightline.solid ? {id: person.sightline.solid.id, min: person.sightline.solid.bounds.min.toArray(), max: person.sightline.solid.bounds.max.toArray()} : null,
+          origin: person.sightline.origin.toArray(), target: person.sightline.target.toArray(),
+          distance: person.sightline.distance, blockerDistance: person.sightline.blockerDistance} : null,
+        until: person.owner.until || 0, bubbleUntil: person.owner.bubbleUntil || 0
+      };
+    });
+    const materials = entries => entries.map(({material}) => ({color: material.emissive.toArray(), intensity: material.emissiveIntensity}));
+    const props = [...mirrors].map(([room, state]) => ({
+      room, source: state.source ? {...state.source, rows: state.source.rows.map(x => ({...x})), dispatch: state.source.dispatch ? {...state.source.dispatch} : null} : null,
+      target: {working: state.want[0], transient: state.want[1], refused: state.want[2], open: state.want[3]},
+      actual: {working: state.current[0], transient: state.current[1], refused: state.current[2], open: state.current[3],
+        bench: materials(state.bench), lectern: materials(state.lectern), door: materials(state.door),
+        vault: materials(state.vault), engine: materials(state.engine),
+        hingeY: state.hinge?.rotation.y ?? null, roomLight: state.o.light.intensity},
+      moving: state.moving, transitionStartedAt: state.start, flashStartedAt: state.flashStart
+    }));
+    return freezeCopy({profile: getViewState().profile, phonePostsOnly: true, motionClock: now,
+      legDuration: MOTION.travel, maxLegDistance,
+      occluders: getViewState().profile === 'phone' ? [] : getOccluders().map(s => ({id: s.id, min: s.bounds.min.toArray(), max: s.bounds.max.toArray()})),
+      crew, props, departures: departures.map(x => ({...x, position: x.position.slice()}))});
+  }
+
+  return Object.freeze({attach, retire, detach, reset, mirror, tick, routeToPost, hasSightline, diagnostics});
+}
+
+choreography=createStationChoreography({
+  THREE,roomObjs,MOTION,easeOut,scene,requestShadowUpdate,
+  getDockGate:()=>DOCK_GATE,
+  getMotionClock:()=>motionClock,
+  getViewState:()=>({reduced,calm:document.body.classList.contains('calm'),profile:renderProfile,following}),
+  getCamera:()=>labelCamera,
+  getRenderCamera:()=>camera,
+  getOccluders:()=>desktopSet.solidOccluders,
+  getViewport:()=>({width:innerWidth,height:innerHeight,scale:renderProfile==='phone'?zoom:following?1.45:1.05})
+});
 
 // ---------------------------------------------------------------- crew objects
 function placeRun(run) {
   const o = roomObjs[run.room];
   let seat = o.r.seats.findIndex((s, i) => !o.occupied.has(i)); if (seat < 0) seat = 0;
-  o.occupied.add(seat); run.seat = seat;
-  const [sx, sz] = o.r.seats[seat];
+  o.occupied.add(seat); run.seat = seat; run.leaving = false;
   const el = document.createElement('div'); el.className = 'crew';
   const svg = chibi(run.actor, 'working', false); el.appendChild(svg);
   const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = run.mapping; el.appendChild(tag);
   const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub);
-  const obj = new CSS2DObject(anchor(el)); scene.add(obj);   // AUDIT-CDH-0013 F6: the portrait is decorative (aria-hidden on the svg); the tag and the bubble are text
+  const obj = new CSS2DObject(anchor(el));if(renderProfile!=='phone')obj.center.set(0,0);scene.add(obj);   // AUDIT-CDH-0013 F6: the portrait is decorative (aria-hidden on the svg); the tag and the bubble are text
   run.el = el; run.svg = svg; run.bubble = bub; run.obj = obj;
-  run.from = new THREE.Vector3(DOCK_GATE[0], 0, DOCK_GATE[1]); run.to = new THREE.Vector3(sx, 0, sz); run.walk0 = performance.now();
-  obj.position.copy(reduced ? run.to : run.from);
+  choreography.attach(run,{actor:run.actor,room:run.room,seat,historical:run.historical});
 }
 function retireRun(run) {
   const o = roomObjs[run.room]; o.occupied.delete(run.seat);
-  run.from = run.obj.position.clone(); run.to = new THREE.Vector3(DOCK_GATE[0], 0, DOCK_GATE[1]); run.walk0 = performance.now(); run.leaving = true;
-  const remove = () => { scene.remove(run.obj); run.obj.element.remove(); };
-  if (reduced) remove(); else setTimeout(remove, MOTION.travel);
+  run.leaving = true;
+  choreography.retire(run);
 }
 function say(run, e) {
   const [chip, cls] = chipFor(e);
@@ -832,7 +1661,7 @@ function say(run, e) {
 function showBubble(owner, room) {
   const old = roomBubbles.get(room);
   if (old && old.owner !== owner) { old.owner.bubble.classList.remove('show'); old.owner.bubble.style.visibility = 'hidden'; old.owner.bubbleUntil = 0; }
-  owner.bubbleUntil = performance.now() + 7000;
+  owner.bubbleUntil = motionClock + 7000;
   owner.bubble.dataset.room = room;
   owner.bubble.style.visibility = 'hidden';
   owner.bubble.classList.add('show');
@@ -860,50 +1689,55 @@ function fixture(actor, room, mode) {
   const svg = chibi(actor, mode, false); el.appendChild(svg);
   const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = actor === 'michou' ? 'you' : 'kgme.guard'; el.appendChild(tag);
   const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub);
-  const obj = new CSS2DObject(anchor(el)); obj.position.set(sx, 0, sz); scene.add(obj);
+  const obj = new CSS2DObject(anchor(el));if(renderProfile!=='phone')obj.center.set(0,0);obj.position.set(sx,0,sz);scene.add(obj);
   fixtures[actor] = { el, svg, bubble: bub, obj, room, mode, until: 0, last: null };
+  choreography.attach(fixtures[actor],{actor,room,seat:0,arrival:false,persistent:true});
 }
 
 // ---------------------------------------------------------------- apply events as the clock passes them
-function apply(e) {
-  let run = runs.get(e.run_id);
-  const [actorSprite] = spriteFor(e.actor);
-  if (!run) {
-    const [actor, room] = spriteFor(e.actor);
-    run = { id: e.run_id, actor, room, mapping: mapping(e.actor), events: [], first: Date.parse(e.ts), closed: false };
-    runs.set(run.id, run);
-    if (actor === 'michou' || actor === 'guard') run.fixture = actor; else placeRun(run);
+function apply(e){
+  const historical=replayHydrating&&Date.parse(e.ts)<clock;
+  let run=runs.get(e.run_id);const [actorSprite]=spriteFor(e.actor);
+  if(!run){
+    const [actor,room]=spriteFor(e.actor);
+    run={id:e.run_id,actor,room,mapping:mapping(e.actor),events:[],first:Date.parse(e.ts),closed:false,historical};runs.set(run.id,run);
+    if(actor==='michou'||actor==='guard')run.fixture=actor;else placeRun(run);
   }
-  if (run.closed) { run.closed = false; placeRun(run); }
+  run.historical=historical;
+  if(run.closed){run.closed=false;placeRun(run);}
   run.events.push(e);
-  if (e.actor.startsWith('arbiter.')) { arbiterSpeaks(e); }
-  else if (fixtures[actorSprite]) { fixtureSpeaks(fixtures[actorSprite], e); }
-  else say(run, e);
-  if (e.status === 'refused') { const g = fixtures.guard; fixtureSpeaks(g, e, '<span class="chip c-block">refused</span>'); roomObjs.airlock.flash = performance.now() + 1800; }
-  if (!run.fixture && runClosed(run)) { run.closed = true; retireRun(run); }
+  if(e.actor.startsWith('arbiter.'))arbiterSpeaks(e,historical);
+  else if(fixtures[actorSprite])fixtureSpeaks(fixtures[actorSprite],e,undefined,historical);
+  else if(!historical)say(run,e);
+  if(e.status==='refused'){
+    fixtureSpeaks(fixtures.guard,e,'<span class="chip c-block">refused</span>',historical);
+    roomObjs.airlock.flash=historical?0:motionClock+1800;
+  }
+  if(!run.fixture&&runClosed(run)){run.closed=true;retireRun(run);}
 }
-function fixtureSpeaks(f, e, chip) {
-  f.last = e; f.until = performance.now() + 9000; setMode(f.svg, 'working');
-  f.bubble.innerHTML = `<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}${chip || (e.kind === 'approval' ? '<span class="chip c-ok">approval</span>' : '')}`;
-  showBubble(f, f.room);
+function fixtureSpeaks(f,e,chip,historical=false){
+  f.last=e;f.until=historical?0:motionClock+9000;setMode(f.svg,historical?f.mode:'working');
+  f.bubble.innerHTML=`<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}${chip||(e.kind==='approval'?'<span class="chip c-ok">approval</span>':'')}`;
+  if(!historical)showBubble(f,f.room);
 }
+
 let arbiter = null;
-function arbiterSpeaks(e) {
-  if (!arbiter) { const o = roomObjs.review; const [sx, sz] = o.r.seats[2]; const el = document.createElement('div'); el.className = 'crew'; const svg = chibi('arbiter', 'working', false); el.appendChild(svg); const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'arbiter.*'; el.appendChild(tag); const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub); const obj = new CSS2DObject(anchor(el)); obj.position.set(sx, 0, sz); scene.add(obj); arbiter = { el, svg, bubble: bub, obj, last: null }; }
+function arbiterSpeaks(e,historical=false) {
+  if (!arbiter) { const o = roomObjs.review; const [sx, sz] = o.r.seats[2]; const el = document.createElement('div'); el.className = 'crew'; const svg = chibi('arbiter', 'working', false); el.appendChild(svg); const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'arbiter.*'; el.appendChild(tag); const bub = document.createElement('div'); bub.className = 'bubble'; el.appendChild(bub); const obj = new CSS2DObject(anchor(el));if(renderProfile!=='phone')obj.center.set(0,0);obj.position.set(sx,0,sz);scene.add(obj);arbiter={el,svg,bubble:bub,obj,last:null};choreography.attach(arbiter,{actor:'arbiter',room:'review',seat:2,arrival:false,historical}); }
   arbiter.last = e;
-  arbiter.bubble.innerHTML = `<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}<span class="chip c-none">note</span>`; showBubble(arbiter, 'review'); arbiter.until = performance.now() + 12000;
+  arbiter.bubble.innerHTML = `<span class="t">${fmtClock(Date.parse(e.ts))}</span>${esc(e.summary)}<span class="chip c-none">note</span>`; if(!historical)showBubble(arbiter,'review');arbiter.until=historical?0:motionClock+12000;if(historical)setMode(arbiter.svg,'idle');
 }
 
 function resetReplay() {
-  for (const run of runs.values()) if (run.obj) { scene.remove(run.obj); run.obj.element.remove(); }
+  choreography.reset();
   roomBubbles.clear();
   runs.clear(); for (const o of Object.values(roomObjs)) o.occupied.clear();
   for (const w of Object.values(wallRooms)) w.rows.replaceChildren();
   document.getElementById('panerows').replaceChildren();
-  if (arbiter) { scene.remove(arbiter.obj); arbiter.obj.element.remove(); arbiter = null; }
+  arbiter = null;
   for (const f of Object.values(fixtures)) { f.last = null; f.until = 0; f.bubble.classList.remove('show'); f.bubbleUntil = 0; setMode(f.svg, f.mode); }
   roomObjs.airlock.flash = 0;
-  cursor = 0; clock = START;
+  cursor = 0; clock = START; replayHydrating=true;
 }
 
 // ---------------------------------------------------------------- words: one snapshot feeds the HUD, the chips, the pane and the wall (AUDIT-CDH-0011 S1)
@@ -981,23 +1815,457 @@ function renderWords(now) {
     const want = cls === 's-block' ? ['#ff3d7f', 9] : cls === 's-amber' ? ['#ffb02e', 4.5] : cls === 's-live' ? ['#39d0ff', 2.6] : ['#39d0ff', 0];
     if (r.id === 'airlock' && o.flash && o.flash > now0) { want[0] = '#ff3d7f'; want[1] = 9; }
     o.light.color.set(want[0]); o.light.intensity += (want[1] - o.light.intensity) * (reduced ? 1 : .12);
+    updateRoomAtmosphere(o);
     for (const x of here) { const target = x.quiet ? 'waiting' : x.word; if (x.run.svg && x.run.mode !== target) { setMode(x.run.svg, target); x.run.mode = target; } }
   }
   const hullColor = snap.halt ? '#ff3d7f' : '#39d0ff';
-  lineCyan.color.set(hullColor);
+  lineCyan.color.set(hullColor);if(renderProfile!=='phone')lineCyan.color.multiplyScalar(2);
   document.getElementById('frame').style.setProperty('--hull', hullColor);
   document.getElementById('frame').style.setProperty('--hullglow', snap.halt ? 'rgba(255,61,127,.14)' : 'rgba(57,208,255,.10)');
-  renderPane(snap); renderWall(snap);
+  choreography.mirror(snap);
+  renderPane(snap); renderWall(snap); logicView?.sync(snap);
 }
-// rows are keyed by run and updated in place, so a focused row survives every refresh (AUDIT-CDH-0011 S4)
-function rowFor(x, now) {
-  const b = document.createElement('button'); b.type = 'button'; b.className = 'row'; b.dataset.run = x.run.id;
+// CDH-0033 C: the same snapshot and keyed row formatter inside the station.
+function createLogicWindows({
+  THREE, CSS3DRenderer, CSS3DObject, scene, roomObjs, getCamera, getViewState,
+  getMotionClock, MOTION, easeOut, syncRows, paneRowsView, makeHardwareMaterial,
+  hasStationSightline, getLabelCamera, getDeckSignLayout
+}) {
+  const widths = { workshop: 256, review: 256, dock: 224 };
+  const screens = new Map(), unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const world = new THREE.Scene(), mounts = new THREE.Group();
+  mounts.name = 'logic-window-mounts'; scene.add(mounts);
+  const slotsPerScreen = 7, dummy = new THREE.Object3D();
+  const white = new THREE.Color('#ffffff'), copper = new THREE.Color('#a77a56');
+  const dark = new THREE.Color('#142029'), v = new THREE.Vector3(), normal = new THREE.Vector3();
+  const viewProjection = new THREE.Matrix4(), frustum = new THREE.Frustum();
+  const sphere = new THREE.Sphere(), euler = new THREE.Euler();
+  let root = null, css = null, hardware = null, hardwareMaterial = null;
+  let sourceClock = null, poseKey = '', layoutDirty = true, settleOnLayout = false;
+  let width = innerWidth, height = innerHeight;
+  let hudTop = 0, hudBottom = 0, paneLeft = width - 434;
+
+  function measureChrome() {
+    width = innerWidth; height = innerHeight;
+    hudTop = document.querySelector('.hud.top')?.offsetHeight || 0;
+    hudBottom = document.querySelector('.hud.bottom')?.offsetHeight || 0;
+    const pane = document.getElementById('pane');
+    paneLeft = pane && !pane.hidden ? pane.getBoundingClientRect().left : width - 434;
+    for (const screen of screens.values()) {
+      screen.signWidth = roomObjs[screen.id].chipEl.offsetWidth;
+      screen.signHeight = roomObjs[screen.id].chipEl.offsetHeight;
+    }
+    css?.setSize(width, height);
+  }
+
+  function ensure() {
+    if (root || getViewState().profile === 'phone') return;
+    root = document.createElement('div'); root.id = 'logic-windows';
+    // DOM order puts screens above decoration and below existing CSS2D labels.
+    document.body.insertBefore(root, document.getElementById('labels'));
+    css = new CSS3DRenderer({ element: root }); css.setSize(width, height);
+    hardwareMaterial = makeHardwareMaterial
+      ? makeHardwareMaterial()
+      : new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .42, metalness: .65 });
+    hardware = new THREE.InstancedMesh(unitBox, hardwareMaterial, Object.keys(roomObjs).length * slotsPerScreen);
+    hardware.name = 'logic-window-hardware'; hardware.castShadow = false;
+    hardware.receiveShadow = true; hardware.frustumCulled = false;
+    hardware.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mounts.add(hardware);
+    let index = 0;
+    for (const [id, room] of Object.entries(roomObjs)) {
+      const el = document.createElement('section'); el.className = 'logic-screen'; el.dataset.room = id;
+      el.setAttribute('aria-label', `${room.r.name} live rows`);
+      const rows = document.createElement('div'); rows.className = 'console-rows';
+      rows.setAttribute('role', 'list'); rows.tabIndex = -1; el.appendChild(rows);
+      const plane = new CSS3DObject(el);
+      // The addon writes userSelect:none during construction. This is text.
+      el.style.userSelect = 'text'; world.add(plane);
+      const screen = {
+        id, index: index++, el, rows, plane, sourceWidth: widths[id] || 160,
+        sourceHeight: 48, shape: '', position: new THREE.Vector3(),
+        quaternion: new THREE.Quaternion(), scale: .024, motion: null, followed: false,
+        anchor: new THREE.Vector3(), visible: false, projectedTextScale: 0,
+        signWidth: 0, signHeight: 0, travelCount: 0, destination: null
+      };
+      el.style.width = `${screen.sourceWidth}px`; screens.set(id, screen);
+    }
+    // Mount elements once before their first untransformed size measurement.
+    css.render(world, getCamera()); layoutDirty = true; poseKey = '';
+  }
+
+  function release() {
+    if (!root) return;
+    for (const screen of screens.values()) world.remove(screen.plane);
+    screens.clear(); root.remove(); root = css = null;
+    mounts.remove(hardware); hardware.dispose(); hardwareMaterial.dispose();
+    hardware = hardwareMaterial = null; mounts.visible = false; poseKey = '';
+  }
+
+  function measureScreen(screen) {
+    const was = screen.el.style.display;
+    screen.el.style.display = '';
+    const next = Math.max(48, screen.el.offsetHeight), changed = next !== screen.sourceHeight;
+    screen.sourceHeight = next;
+    screen.el.style.display = was;
+    return changed;
+  }
+
+  function resize() {
+    measureChrome(); layoutDirty = true;
+    if (getViewState().profile === 'phone') { release(); return; }
+    ensure();
+  }
+
+  function sync(snap) {
+    sourceClock = snap.now;
+    const state = getViewState();
+    if (state.profile === 'phone') { release(); return; }
+    ensure();
+    root.hidden = state.calm; mounts.visible = !state.calm;
+    let geometryChanged = false;
+    for (const screen of screens.values()) {
+      const signWidth = roomObjs[screen.id].chipEl.offsetWidth, signHeight = roomObjs[screen.id].chipEl.offsetHeight;
+      if (!state.calm && (signWidth !== screen.signWidth || signHeight !== screen.signHeight)) {
+        screen.signWidth = signWidth; screen.signHeight = signHeight; geometryChanged = true;
+      }
+      const followed = screen.id === state.following;
+      const viewChanged = screen.followed !== followed;
+      if (viewChanged) { screen.followed = followed; screen.el.dataset.followed = String(followed); }
+      const { list, empty } = paneRowsView(snap, screen.id);
+      syncRows(screen.rows, list, snap.now, false, empty, true);
+      const shape = list.map(x => [x.run.id, x.run.mapping, x.word, x.quiet || ''].join(':')).join('|');
+      if (shape !== screen.shape || layoutDirty || viewChanged) {
+        screen.shape = shape;
+        if (!state.calm) geometryChanged = measureScreen(screen) || geometryChanged;
+      }
+    }
+    layoutDirty = layoutDirty || geometryChanged;
+    if (state.calm || state.reduced) settle();
+  }
+
+  function bounds(screen, pose, camera, rim = .07) {
+    const rect = {left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity};
+    const halfWidth = screen.sourceWidth * pose.scale / 2 + rim;
+    const halfHeight = screen.sourceHeight * pose.scale / 2 + rim;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const p = new THREE.Vector3(sx * halfWidth, sy * halfHeight, .04).applyQuaternion(pose.quaternion).add(pose.position).project(camera);
+      const x = (p.x + 1) * width / 2, y = (1 - p.y) * height / 2;
+      rect.left = Math.min(rect.left, x); rect.right = Math.max(rect.right, x);
+      rect.top = Math.min(rect.top, y); rect.bottom = Math.max(rect.bottom, y);
+    }
+    return rect;
+  }
+
+  function shiftPixels(position, camera, x, y) {
+    const p = position.clone().project(camera);
+    p.x += x / width * 2; p.y -= y / height * 2;
+    position.copy(p.unproject(camera));
+  }
+
+  function poseFor(screen, followed) {
+    const room = roomObjs[screen.id], sourceWidth = widths[screen.id] || 160;
+    const position = new THREE.Vector3(room.cx, 3.6, room.front + .36);
+    const quaternion = new THREE.Quaternion().setFromEuler(euler.set(-.025, room.cx < 0 ? .035 : -.035, 0));
+    let scale = Math.min(.024, (room.r.w - .65) / sourceWidth);
+    screen.anchor.set(room.cx, 4.61, room.front - .26);
+    let fitWidth = sourceWidth;
+    if (followed) {
+      const view = getCamera().clone();
+      view.position.copy(room.view.eye); view.lookAt(room.view.target);
+      view.zoom = 1; view.updateProjectionMatrix(); view.updateMatrixWorld();
+      const available = Math.max(160, paneLeft - 32);
+      fitWidth = Math.min(sourceWidth, Math.max(160, Math.floor(available / 1.05 / 8) * 8));
+      if (screen.sourceWidth !== fitWidth) {
+        screen.sourceWidth = fitWidth; screen.el.style.width = `${fitWidth}px`; measureScreen(screen);
+      }
+      position.set(room.cx - Math.min(2.1, room.r.w * .3), 3.6, room.front + .36);
+      const depth = -v.copy(position).applyMatrix4(view.matrixWorldInverse).z;
+      const perPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(view.fov / 2)) / height;
+      scale = perPixel * 1.05;
+      const projected = position.clone().project(view);
+      const halfWidth = fitWidth * 1.05 / 2, halfHeight = screen.sourceHeight * 1.05 / 2;
+      const left = 16 + halfWidth, right = Math.max(left, paneLeft - 16 - halfWidth);
+      const top = hudTop + 16 + halfHeight;
+      const bottom = Math.max(top, Math.min(height * .54, height - hudBottom - 16) - halfHeight);
+      const px = THREE.MathUtils.clamp((projected.x + 1) * width / 2, left, right);
+      const py = THREE.MathUtils.clamp((1 - projected.y) * height / 2, top, bottom);
+      projected.x = px / width * 2 - 1; projected.y = 1 - py / height * 2;
+      position.copy(projected.unproject(view));
+      // Fit the actual perspective corners, including their physical rim.
+      // Center-only arithmetic misses the widening at the near left edge.
+      for (let pass = 0; pass < 2; pass++) {
+        const rect = bounds(screen, {position, quaternion, scale}, view);
+        const dx = rect.left < 16 ? 16 - rect.left : rect.right > paneLeft - 16 ? paneLeft - 16 - rect.right : 0;
+        const dy = rect.top < hudTop + 16 ? hudTop + 16 - rect.top : 0;
+        shiftPixels(position, view, dx, dy);
+      }
+    } else if (screen.sourceWidth !== fitWidth) {
+      screen.sourceWidth = fitWidth; screen.el.style.width = `${fitWidth}px`; measureScreen(screen);
+    }
+    const pose = { position, quaternion, scale };
+    if (!followed && ['engine', 'dock'].includes(screen.id)) {
+      const {camera: view, signs} = getDeckSignLayout();
+      const rect = bounds(screen, pose, view), sign = signs.get(screen.id);
+      if (rect.top < sign.bottom + 8) shiftPixels(position, view, 0, sign.bottom + 8 - rect.top);
+    }
+    if (!followed && getViewState().profile === 'compact' && ['workshop', 'review'].includes(screen.id)) {
+      const {camera: view, signs} = getDeckSignLayout(), sign = signs.get(screen.id);
+      // The compact crew keeps its accepted SVG size. Place these two displays
+      // in the clear outer pockets beside their own signs, not behind the heads.
+      for (let pass = 0; pass < 2; pass++) {
+        const rect = bounds(screen, pose, view);
+        const dx = screen.id === 'workshop' ? sign.left - 8 - rect.right : sign.right + 8 - rect.left;
+        shiftPixels(position, view, dx, sign.top - rect.top);
+      }
+    }
+    return pose;
+  }
+
+  function setDestination(screen, pose, immediate) {
+    const same = value => value && value.position.distanceToSquared(pose.position) < 1e-10
+      && value.quaternion.angleTo(pose.quaternion) < 1e-7 && Math.abs(value.scale - pose.scale) < 1e-10;
+    if (!immediate && same(screen.destination)) return;
+    screen.destination = {position: pose.position.clone(), quaternion: pose.quaternion.clone(), scale: pose.scale};
+    if (same(screen)) { screen.motion = null; return; }
+    if (immediate) {
+      screen.position.copy(pose.position); screen.quaternion.copy(pose.quaternion);
+      screen.scale = pose.scale; screen.motion = null; return;
+    }
+    screen.motion = {
+      start: getMotionClock(), from: screen.position.clone(), to: pose.position,
+      rotationFrom: screen.quaternion.clone(), rotationTo: pose.quaternion,
+      scaleFrom: screen.scale, scaleTo: pose.scale
+    };
+    screen.travelCount++;
+  }
+
+  function settle() {
+    settleOnLayout = getViewState().calm;
+    let changed = false;
+    for (const screen of screens.values()) {
+      const motion = screen.motion;
+      if (!motion) continue;
+      screen.position.copy(motion.to); screen.quaternion.copy(motion.rotationTo);
+      screen.scale = motion.scaleTo; screen.motion = null;
+      changed = true;
+    }
+    if (changed) layoutDirty = true;
+  }
+
+  function placeFollowedSign(state, camera) {
+    if (state.profile !== 'compact' || !state.following) return;
+    const screen = screens.get(state.following), room = roomObjs[state.following];
+    if (!screen) return;
+    const rect = bounds(screen, screen, camera);
+    const x = THREE.MathUtils.clamp((rect.left + rect.right) / 2, 16 + screen.signWidth / 2, paneLeft - 16 - screen.signWidth / 2);
+    const top = Math.max(hudTop + 8, rect.bottom + 8);
+    const p = room.chip.position.clone().project(getLabelCamera());
+    p.x = x / width * 2 - 1; p.y = 1 - (top + screen.signHeight) / height * 2;
+    room.chip.position.copy(p.unproject(getLabelCamera())); room.signMount.copy(room.chip.position);
+  }
+
+  function instance(screen, slot, offset, size, color, rotation = screen.quaternion) {
+    dummy.position.copy(offset).applyQuaternion(screen.quaternion).add(screen.position);
+    dummy.quaternion.copy(rotation); dummy.scale.copy(size); dummy.updateMatrix();
+    const index = screen.index * slotsPerScreen + slot;
+    hardware.setMatrixAt(index, dummy.matrix); hardware.setColorAt(index, color);
+  }
+
+  function placeHardware(screen) {
+    const w = screen.sourceWidth * screen.scale, h = screen.sourceHeight * screen.scale;
+    instance(screen, 0, new THREE.Vector3(0, 0, -.055), new THREE.Vector3(w + .14, h + .14, .10), dark);
+    instance(screen, 1, new THREE.Vector3(-w / 2 - .035, 0, -.005), new THREE.Vector3(.06, h + .14, .08), copper);
+    instance(screen, 2, new THREE.Vector3(w / 2 + .035, 0, -.005), new THREE.Vector3(.06, h + .14, .08), copper);
+    instance(screen, 3, new THREE.Vector3(0, -h / 2 - .035, -.005), new THREE.Vector3(w + .14, .06, .08), copper);
+    instance(screen, 4, new THREE.Vector3(0, h / 2 + .035, -.005), new THREE.Vector3(w + .14, .06, .08), copper);
+    // A narrow cantilever joins the moving display to its actual pressure lintel.
+    const back = new THREE.Vector3(0, 0, -.16).applyQuaternion(screen.quaternion).add(screen.position);
+    dummy.position.copy(screen.anchor).add(back).multiplyScalar(.5);
+    dummy.lookAt(back); dummy.scale.set(.08, .08, screen.anchor.distanceTo(back)); dummy.updateMatrix();
+    hardware.setMatrixAt(screen.index * slotsPerScreen + 5, dummy.matrix);
+    hardware.setColorAt(screen.index * slotsPerScreen + 5, copper);
+    dummy.position.copy(screen.anchor); dummy.quaternion.identity(); dummy.scale.set(.28, .12, .18); dummy.updateMatrix();
+    hardware.setMatrixAt(screen.index * slotsPerScreen + 6, dummy.matrix);
+    hardware.setColorAt(screen.index * slotsPerScreen + 6, white);
+  }
+
+  function hasSightline(screen, camera) {
+    normal.set(0, 0, 1).applyQuaternion(screen.quaternion);
+    if (normal.dot(v.copy(camera.position).sub(screen.position)) <= 0) return false;
+    sphere.center.copy(screen.position);
+    sphere.radius = Math.hypot(screen.sourceWidth, screen.sourceHeight) * screen.scale / 2;
+    if (!frustum.intersectsSphere(sphere)) return false;
+    if (hasStationSightline) {
+      // The shared CPU solids also catch another bay's wall crossing the view.
+      // Require a visible center and all four inset corners, rather than draw
+      // CSS words through an opaque WebGL edge that cannot clip their pixels.
+      if (!hasStationSightline(screen.position, camera)) return false;
+      const halfWidth = screen.sourceWidth * screen.scale / 2;
+      const halfHeight = screen.sourceHeight * screen.scale / 2;
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        v.set(sx * halfWidth * .94, sy * halfHeight * .94, .02).applyQuaternion(screen.quaternion).add(screen.position);
+        if (!hasStationSightline(v, camera)) return false;
+      }
+    }
+    const room = roomObjs[screen.id], dz = screen.position.z - camera.position.z;
+    // The bay's side walls block a panel seen around its doorway. CSS3D cannot
+    // read WebGL depth, so this authored rectangular portal is explicit.
+    if (camera.position.z > room.front && screen.position.z < room.front && dz !== 0) {
+      const t = (room.front - camera.position.z) / dz;
+      const x = camera.position.x + (screen.position.x - camera.position.x) * t;
+      const y = camera.position.y + (screen.position.y - camera.position.y) * t;
+      if (x < room.r.x + .16 || x > room.r.x + room.r.w - .16 || y > 4.58 || y < .12) return false;
+    }
+    return true;
+  }
+
+  function tick() {
+    const state = getViewState();
+    if (state.profile === 'phone') { release(); return; }
+    ensure(); root.hidden = state.calm; mounts.visible = !state.calm;
+    if (state.calm) return;
+    const key = `${state.profile}:${state.following || ''}:${width}:${height}`;
+    let changed = false;
+    if (layoutDirty || key !== poseKey) {
+      measureChrome();
+      const immediate = !poseKey || state.reduced || settleOnLayout;
+      for (const screen of screens.values()) setDestination(screen, poseFor(screen, screen.id === state.following), immediate);
+      poseKey = key; layoutDirty = false; changed = true;
+    }
+    settleOnLayout = false;
+    const camera = getCamera();
+    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(viewProjection);
+    for (const screen of screens.values()) {
+      const motion = screen.motion;
+      if (motion) {
+        const p = state.reduced ? 1 : Math.min(1, Math.max(0, (getMotionClock() - motion.start) / MOTION.travel));
+        const t = easeOut(p);
+        screen.position.lerpVectors(motion.from, motion.to, t);
+        screen.quaternion.slerpQuaternions(motion.rotationFrom, motion.rotationTo, t);
+        screen.scale = motion.scaleFrom + (motion.scaleTo - motion.scaleFrom) * t;
+        if (p === 1) screen.motion = null; changed = true;
+      }
+      screen.plane.position.copy(screen.position); screen.plane.quaternion.copy(screen.quaternion);
+      screen.plane.scale.setScalar(screen.scale);
+      screen.visible = hasSightline(screen, camera); screen.plane.visible = screen.visible;
+      const depth = -v.copy(screen.position).applyMatrix4(camera.matrixWorldInverse).z;
+      screen.projectedTextScale = depth > 0 ? screen.scale * height * camera.zoom / (2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) : 0;
+      if (changed) placeHardware(screen);
+    }
+    if (changed) {
+      hardware.instanceMatrix.needsUpdate = true;
+      if (hardware.instanceColor) hardware.instanceColor.needsUpdate = true;
+    }
+    placeFollowedSign(state, camera);
+  }
+
+  function render() {
+    if (root && !root.hidden && getViewState().profile !== 'phone') css.render(world, getCamera());
+  }
+
+  function diagnostics() {
+    return Object.freeze({
+      count: screens.size,
+      sourceClock,
+      visible: [...screens.values()].filter(screen => screen.visible).length,
+      hardwareDraws: hardware && mounts.visible ? 1 : 0,
+      screens: Object.freeze([...screens.values()].map(screen => Object.freeze({
+        id: screen.id, visible: screen.visible, width: screen.sourceWidth,
+        height: screen.sourceHeight, projectedTextScale: screen.projectedTextScale,
+        position: screen.position.toArray(), targetPosition: (screen.destination?.position || screen.position).toArray(),
+        scale: screen.scale, targetScale: screen.destination?.scale ?? screen.scale,
+        moving: Boolean(screen.motion), startClock: screen.motion?.start ?? null, travelCount: screen.travelCount,
+        rows: [...screen.rows.children].filter(el => el.dataset.run).map(el => el.dataset.run)
+      })))
+    });
+  }
+
+  return Object.freeze({ sync, resize, tick, render, settle, diagnostics, dispose() { release(); scene.remove(mounts); unitBox.dispose(); } });
+}
+
+// The pane and every screen receive this same snapshot slice and empty text.
+function paneRowsView(snap, roomId) {
+  const room = roomId ? snap.rooms.find(value => value.r.id === roomId) : null;
+  return {
+    room,
+    list: roomId ? (room?.here || []) : snap.live,
+    empty: roomId ? 'No open run in this room.' : 'No open run. The ledger is live.'
+  };
+}
+
+// Passive screen rows share the pane formatter and keep its button default.
+function rowFor(x, now, passive = false) {
+  const b = document.createElement(passive ? 'div' : 'button');
+  if (passive) b.setAttribute('role', 'listitem'); else b.type = 'button';
+  b.className = 'row'; b.dataset.run = x.run.id;
   b.appendChild(chibi(x.run.actor, x.quiet ? 'waiting' : x.word, true));
   b.insertAdjacentHTML('beforeend', `<span class="l1"><span class="map"></span><span class="run"></span></span><span class="life"></span><span class="l2"><span class="el"></span><span class="ev"></span></span><span><span class="chip"></span></span>`);
-  b.querySelector('.map').textContent = x.run.mapping; b.querySelector('.run').textContent = shortRun(x.run.id);
+  b.querySelector('.map').textContent = x.run.mapping;
+  b.querySelector('.run').textContent = shortRun(x.run.id);
   updateRow(b, x, now);
   return b;
 }
+
+// Correct DOM ordering without detaching the focused pane button. A screen can
+// live longer than a pane; ordering by the shared list prevents reopening drift.
+function orderRows(container, ordered) {
+  const active = ordered.find(el => el.contains(document.activeElement));
+  if (!active) {
+    let cursor = container.firstElementChild;
+    for (const el of ordered) {
+      if (el !== cursor) container.insertBefore(el, cursor);
+      cursor = el.nextElementSibling;
+    }
+    return;
+  }
+  const pivot = ordered.indexOf(active);
+  // Move siblings around the live focused node, never move the node itself.
+  let cursor = container.firstElementChild;
+  for (const el of ordered.slice(0, pivot)) {
+    if (el !== cursor) container.insertBefore(el, cursor);
+    cursor = el.nextElementSibling;
+  }
+  cursor = active.nextElementSibling;
+  for (const el of ordered.slice(pivot + 1)) {
+    if (el !== cursor) container.insertBefore(el, cursor);
+    cursor = el.nextElementSibling;
+  }
+}
+
+function syncRows(container, list, now, paint, emptyText, passive = false) {
+  const want = new Set(list.map(x => x.run.id)), have = new Map();
+  let empty = null;
+  for (const el of [...container.children]) {
+    if (!el.dataset.run) {
+      if (!list.length && emptyText && el.classList.contains('empty') && !empty) empty = el;
+      else el.remove();
+      continue;
+    }
+    if (!want.has(el.dataset.run)) {
+      if (!passive && el.contains(document.activeElement)) (el.nextElementSibling || el.previousElementSibling || container).focus?.();
+      el.remove();
+    } else have.set(el.dataset.run, el);
+  }
+  const ordered = [];
+  for (const x of list) {
+    let el = have.get(x.run.id);
+    if (el) updateRow(el, x, now);
+    else { el = rowFor(x, now, passive); container.appendChild(el); }
+    ordered.push(el);
+  }
+  // The wall keeps its accepted historical insertion order under calm.
+  if (passive || container.id === 'panerows') orderRows(container, ordered);
+  if (!list.length && emptyText) {
+    if (!empty) { empty = document.createElement('div'); empty.className = 'empty'; container.appendChild(empty); }
+    if (empty.textContent !== emptyText) empty.textContent = emptyText;
+  }
+  const real = container.contains(document.activeElement) && document.activeElement.classList.contains('row');
+  let i = 0;
+  for (const el of container.children) if (el.dataset.run) {
+    el.classList.toggle('focus', !passive && paint && i === 0 && !real); i++;
+  }
+}
+
 function updateRow(b, x, now) {
   const e = x.run.events[x.run.events.length - 1], [chip, cls] = chipFor(e), mode = x.quiet ? 'waiting' : x.word;
   const svg = b.querySelector('.chibi'); if (b.dataset.mode !== mode) { setMode(svg, mode); b.dataset.mode = mode; }
@@ -1009,19 +2277,6 @@ function updateRow(b, x, now) {
   // AUDIT-CDH-0013 F6: the name carries every visible fact, with separators the inline spans would not give it
   const label = `${x.run.mapping} ${shortRun(x.run.id)}, ${x.word}${x.quiet ? ', ' + x.quiet : ''}, ${elText}, ${e.summary}, ${chip}`;
   if (b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
-}
-function syncRows(container, list, now, paint, emptyText) {
-  const want = new Set(list.map(x => x.run.id)), have = new Map();
-  for (const el of [...container.children]) {
-    if (!el.dataset.run) { el.remove(); continue; }
-    if (!want.has(el.dataset.run)) { if (el.contains(document.activeElement)) (el.nextElementSibling || el.previousElementSibling || container).focus?.(); el.remove(); }
-    else have.set(el.dataset.run, el);
-  }
-  for (const x of list) { const el = have.get(x.run.id); if (el) updateRow(el, x, now); else container.appendChild(rowFor(x, now)); }
-  if (!list.length && emptyText) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = emptyText; container.appendChild(d); }
-  // the painted focus is the drawing's default (board 3's first row) only while no row really has focus
-  const real = container.contains(document.activeElement) && document.activeElement.classList.contains('row');
-  let i = 0; for (const el of container.children) if (el.dataset.run) { el.classList.toggle('focus', paint && i === 0 && !real); i++; }
 }
 let paneOpen = false, paneShown = false, paneMotion = null;
 function showPane(show) {
@@ -1044,16 +2299,17 @@ function settlePane() {
   if (reduced && paneMotion) { paneMotion.cancel(); paneMotion = null; document.getElementById('pane').hidden = !paneShown; }
 }
 function renderPane(snap) {
+  if(!snap&&profileReady){snap=snapshot(clock);logicView?.sync(snap);}
   if ((!paneOpen && !following) || (document.body.classList.contains('calm') && !paneOpen)) { showPane(false); return; }
   showPane(true);
   if (!snap) snap = snapshot(clock);
-  const dispatch = document.getElementById('dispatch'), room = snap.rooms.find(room => room.r.id === following), voice = room?.dispatch;
+  const {room,list,empty}=paneRowsView(snap,following);
+  const dispatch = document.getElementById('dispatch'), voice = room?.dispatch;
   dispatch.hidden = !following;
   dispatch.textContent = following ? (voice ? `${voice.speaker} · ${fmtClock(Date.parse(voice.ts))} ${voice.kind} → ${room.r.name}: ${voice.text}` : `${room.r.name}: no event yet`) : '';
-  const list = following ? snap.live.filter(x => x.run.room === following) : snap.live;
   const title = following ? `${roomObjs[following].r.name} · ${list.length} open` : `active runs · <span class="kbd">a</span> · ${list.length} open`;
   const t = document.getElementById('panetitle'); if (t.dataset.v !== title) { t.innerHTML = title; t.dataset.v = title; }
-  syncRows(document.getElementById('panerows'), list, snap.now, true, following ? 'No open run in this room.' : 'No open run. The ledger is live.');
+  syncRows(document.getElementById('panerows'), list, snap.now, true, empty);
 }
 const wallRooms = {};
 function renderWall(snap) {
@@ -1078,6 +2334,7 @@ function setCalm(on) {
   document.body.classList.toggle('calm', on);
   const wall = document.getElementById('wall'); wall.hidden = !on;
   if (on) renderWords(clock); else resize();   // F2: the stage is shown again; size it before the next frame
+  choreography.tick();
 }
 
 // ---------------------------------------------------------------- keys (page-local, a drawing of the cockpit's)
@@ -1110,6 +2367,65 @@ function keepRoomFocusVisible() {
   focusedRoomAnchor.style.translate = (x - r.left) + 'px ' + (y - r.top) + 'px';
 }
 
+// One original button per doorway. Camera-stable signs keep their font, padding,
+// gap and width budget; only their physical anchor changes for the viewport.
+// Pure rectangle placement shared by the actual controls and settled deck mounts.
+function layoutDoorSigns(items,view,{w,h,top,bottom,profile,followed}){
+  const output=new Map();
+  const put=(item,x,y)=>{
+    const p=item.position.clone().project(view);p.x=x/w*2-1;p.y=1-y/h*2;
+    output.set(item.id,{left:x-item.width/2,right:x+item.width/2,top:y-item.height,bottom:y,position:p.unproject(view)});
+  };
+  if(profile==='phone'&&!followed){
+    const rows=[['bridge','workshop'],['review','engine'],['airlock'],['archive'],['dock']],lookup=new Map(items.map(x=>[x.id,x]));
+    const heights=rows.map(row=>Math.max(...row.map(id=>lookup.get(id).height))),total=heights.reduce((a,b)=>a+b,0)+8*(rows.length-1);
+    let y=top+Math.max(0,(bottom-top-total)/2);
+    for(let i=0;i<rows.length;i++){const row=rows[i],width=row.reduce((n,id)=>n+lookup.get(id).width,0)+8*(row.length-1);let x=(w-width)/2;for(const id of row){const item=lookup.get(id);put(item,x+item.width/2,y+item.height);x+=item.width+8;}y+=heights[i]+8;}
+    return output;
+  }
+  const placed=[],gap=8,step=Math.max(64,...items.map(x=>x.height+gap));
+  for(const item of [...items].sort((a,b)=>a.cx-b.cx)){
+    const p=item.position.clone().project(view);if(p.z<-1||p.z>1)continue;
+    let x=(p.x+1)*w/2,y=(1-p.y)*h/2;
+    if(!followed){x=Math.max(16+item.width/2,Math.min(w-16-item.width/2,x));y=Math.max(top+item.height,Math.min(bottom,y));}
+    const left=x-item.width/2;
+    const candidates=[0,-1,1,-2,2,-3,3,-4,4,-5,5,-6,6].map(n=>y+n*step);
+    let chosen=y;
+    for(const candidate of candidates){const rect={left,right:left+item.width,top:candidate-item.height,bottom:candidate};if(!followed&&(rect.top<top||rect.bottom>bottom))continue;if(!placed.some(b=>rect.left<b.right+gap&&rect.right>b.left-gap&&rect.top<b.bottom+gap&&rect.bottom>b.top-gap)){chosen=candidate;break;}}
+    placed.push({left,right:left+item.width,top:chosen-item.height,bottom:chosen});put(item,x,chosen);
+  }
+  return output;
+}
+
+function placeDoorSigns(){
+  const w=stage.clientWidth,h=stage.clientHeight,top=(layoutHud.top||0)+8,bottom=h-(layoutHud.bottom||0)-8;
+  const pairedWidth=renderProfile==='phone'&&!following?Math.min(205,(w-40)/2-10):205;
+  const items=ROOMS.map(r=>{
+    const o=roomObjs[r.id],cap=(['bridge','workshop','review','engine'].includes(r.id)?pairedWidth:205)+'px';
+    if(o.chipEl.style.getPropertyValue('--sign-content-width')!==cap)o.chipEl.style.setProperty('--sign-content-width',cap);
+    o.chip.position.copy(o.signHome);if(r.id===following&&renderProfile!=='phone')o.chip.position.set(o.cx+1.45,3.4,o.front+.1);
+    return {id:r.id,cx:o.cx,width:o.chipEl.offsetWidth,height:o.chipEl.offsetHeight,position:o.chip.position.clone()};
+  });
+  const placed=layoutDoorSigns(items,labelCamera,{w,h,top,bottom,profile:renderProfile,followed:following});
+  for(const[id,rect]of placed){roomObjs[id].chip.position.copy(rect.position);roomObjs[id].signMount.copy(rect.position);}
+}
+
+let deckSignLayoutCache=null;
+function settledDeckSignLayout(){
+  const w=stage.clientWidth,h=stage.clientHeight,top=(layoutHud.top||0)+8,bottom=h-(layoutHud.bottom||0)-8;
+  const items=ROOMS.map(r=>{const o=roomObjs[r.id];return{id:r.id,cx:o.cx,width:o.chipEl.offsetWidth,height:o.chipEl.offsetHeight,position:o.signHome.clone()};});
+  const key=[renderProfile,w,h,top,bottom,perspectiveCamera.fov,...items.flatMap(item=>[item.id,item.width,item.height])].join(':');
+  if(deckSignLayoutCache?.key===key)return deckSignLayoutCache;
+  const view=perspectiveCamera.clone();view.position.copy(HOME_EYE);view.lookAt(HOME);view.zoom=1;view.updateProjectionMatrix();view.updateMatrixWorld();
+  const signs=layoutDoorSigns(items,view,{w,h,top,bottom,profile:renderProfile,followed:null});
+  return deckSignLayoutCache={key,camera:view,signs};
+}
+Object.defineProperty(window,'stationDiagnostics',{value:Object.freeze({snapshot(){
+  let visibleMeshes=0;scene.traverseVisible(o=>{if(o.isMesh)visibleMeshes++;});
+  return Object.freeze({profile:renderProfile,ready:profileReady,hydrated:!replayHydrating,choreography:choreography.diagnostics(),logic:logicView?.diagnostics(),rooms:ROOMS.length,screens:document.querySelectorAll('.logic-screen').length,calm:document.body.classList.contains('calm'),reduced,motionClock,requested:Object.freeze({...requestedEffects,dof:Q.get('dof')==='1'}),effects:Object.freeze({...effects,shadows:renderer.shadowMap.enabled,bloom:bloom.enabled,dof:Boolean(dof?.enabled),environment:Boolean(scene.environment)}),post:Object.freeze({bloomScale:bloomTargetScale(),bloomBright:Object.freeze({width:bloom.renderTargetBright.width,height:bloom.renderTargetBright.height})}),camera:Object.freeze({type:camera.type,eye:cameraEye.toArray(),target:target.toArray(),zoom,following:profileReady?following:null}),shadow:Object.freeze({size:renderer.shadowMap.enabled?key.shadow.mapSize.x:0,autoUpdate:renderer.shadowMap.autoUpdate,crew:'exact SVG with CSS drop shadow'}),scene:Object.freeze({visibleMeshes,roofGlassPanels:renderProfile==='phone'?0:5,openEnd:renderProfile!=='phone'})});
+}}),writable:false,configurable:false});
+
+
 // ---------------------------------------------------------------- the loop
 let now0 = performance.now(), paused = false;
 function setPaused(on) {   // CDH-0014: auto-rotation-controls (ux-guidelines 108); the toggle keeps one name and reports its state
@@ -1118,32 +2434,55 @@ function setPaused(on) {   // CDH-0014: auto-rotation-controls (ux-guidelines 10
 }
 function frame(t) {
   requestAnimationFrame(frame);
-  now0 = t;
+  const calm=document.body.classList.contains('calm');
+  if(!reduced&&!calm)motionClock+=Math.min(t-motionLast,1000);motionLast=t;now0=motionClock;
   const dt = paused ? 0 : Math.min(t - lastReal, 1000); lastReal = t;   // a backgrounded tab pauses rAF; its first frame back must not jump the replay past its end (CW15's cause)
   clock += dt * SPEED;
   if (clock > loopEnd) { resetReplay(); loops += 1; }
+  const hydratedFrame=replayHydrating;
   while (cursor < events.length && Date.parse(events[cursor].ts) <= clock) apply(events[cursor++]);
-  const calm = document.body.classList.contains('calm');
+  replayHydrating=false;
+
   settlePane();
   // bubbles fade on their own clock; walks and the camera only move while the deck is shown (calm does no scene work, S8)
   for (const run of runs.values()) {
-    if (!calm && run.obj && run.walk0 !== undefined) { const k = reduced ? 1 : Math.min(1, Math.max(0, (t - run.walk0) / MOTION.travel)); const s = easeOut(k); run.obj.position.lerpVectors(run.from, run.to, s); if (k >= 1) run.walk0 = undefined; }
-    if (run.bubble && run.bubbleUntil && t > run.bubbleUntil) { run.bubble.classList.remove('show'); run.bubbleUntil = 0; }
+    if (run.bubble && run.bubbleUntil && motionClock > run.bubbleUntil) { run.bubble.classList.remove('show'); run.bubbleUntil = 0; }
   }
-  for (const f of Object.values(fixtures)) { if (f.until && t > f.until) { setMode(f.svg, f.mode); f.until = 0; } if (f.bubbleUntil && t > f.bubbleUntil) { f.bubble.classList.remove('show'); f.bubbleUntil = 0; } }
-  if (arbiter) { if (arbiter.bubbleUntil && t > arbiter.bubbleUntil) { arbiter.bubble.classList.remove('show'); arbiter.bubbleUntil = 0; } if (arbiter.until && t > arbiter.until) { setMode(arbiter.svg, 'idle'); arbiter.until = 0; } }
+  for (const f of Object.values(fixtures)) { if (f.until && motionClock > f.until) { setMode(f.svg, f.mode); f.until = 0; } if (f.bubbleUntil && motionClock > f.bubbleUntil) { f.bubble.classList.remove('show'); f.bubbleUntil = 0; } }
+  if (arbiter) { if (arbiter.bubbleUntil && motionClock > arbiter.bubbleUntil) { arbiter.bubble.classList.remove('show'); arbiter.bubbleUntil = 0; } if (arbiter.until && motionClock > arbiter.until) { setMode(arbiter.svg, 'idle'); arbiter.until = 0; } }
   if (!calm) {
     settleCamera(t);
     camera.zoom = zoom; camera.updateProjectionMatrix();
-    camera.position.copy(target).add(CAM); camera.lookAt(target);
-    document.getElementById('labels').style.setProperty('--z', zoom.toFixed(3));
+    camera.position.copy(cameraEye);camera.lookAt(target);
+    labelCamera.copy(camera);labelCamera.updateMatrixWorld();
+    if(effects.drift&&!reduced&&!following&&!cameraMotion&&!drag){const seconds=motionClock/1000;const drift=new THREE.Vector3(Math.sin(seconds/90)*.014,Math.sin(seconds/130)*.008,0);camera.position.add(drift);camera.lookAt(target.clone().add(drift));}
+    camera.updateMatrixWorld();
+    if(dof){dof.enabled=renderProfile!=='phone'&&!reduced&&Boolean(following);dof.uniforms.focus.value=cameraEye.distanceTo(target);}
+    document.getElementById('labels').style.setProperty('--z',renderProfile==='phone'?zoom.toFixed(3):(following?'1.45':'1.05'));
   }
-  if (t - (frame.lastWords || 0) > 250) { frame.lastWords = t; renderWords(clock); }
+  if (hydratedFrame || t - (frame.lastWords || 0) > 250) { frame.lastWords = t; renderWords(clock); }
   if (t - (frame.lastMotion || 0) > 1000) { frame.lastMotion = t; if (rmq.matches !== reduced) setMotion(rmq.matches); }
+  choreography.tick();
   stationShell.tick(t,reduced || calm);
   ambientSky.tick(t,reduced || calm,camera);
-  if (!calm) { composer.render(); labels.render(scene, camera); keepRoomFocusVisible(); layoutBubbles(t); }
+  if (!calm) { placeDoorSigns();logicView?.tick();composer.render();logicView?.render();labels.render(scene,labelCamera);keepRoomFocusVisible();layoutBubbles(motionClock); }
 }
+
+logicView=createLogicWindows({
+  THREE,CSS3DRenderer,CSS3DObject,scene,roomObjs,
+  getCamera:()=>camera,
+  getLabelCamera:()=>labelCamera,
+  getDeckSignLayout:settledDeckSignLayout,
+  getViewState:()=>({profile:renderProfile,reduced,calm:document.body.classList.contains('calm'),following}),
+  getMotionClock:()=>motionClock,
+  MOTION,easeOut,syncRows,paneRowsView,
+  hasStationSightline:(point,viewCamera)=>choreography.hasSightline(point,viewCamera),
+  makeHardwareMaterial:()=>stationSurface(
+    {color:'#ffffff',roughness:.42,metalness:.65},
+    {color:'#ffffff',roughness:.42,metalness:.65}
+  )
+});
+logicView.resize();
 
 (async () => {
   await loadCast();
@@ -1155,7 +2494,7 @@ function frame(t) {
   document.getElementById('systemorigin').textContent = location.origin;
   document.getElementById('replaymeta').textContent = `replay of ${events.length} ledger samples · 2026-10-08 ${fmtClock(START)} → ${fmtClock(lastTs)} · ×${SPEED} · loops`;
   if (reduced) setPaused(true);   // CDH-0014: moving content stops when reduced motion is requested; p or the control resumes it
-  lastReal = performance.now(); requestAnimationFrame(frame);
+  profileReady=true;lastReal = performance.now(); requestAnimationFrame(frame);
 })().catch(err => { document.getElementById('traysum').textContent = 'the cast or the ledger did not load: ' + err.message; console.error(err); });
 </script>
 

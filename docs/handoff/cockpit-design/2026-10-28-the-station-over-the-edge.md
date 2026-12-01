@@ -6,7 +6,9 @@ from: michou
 to: codex
 model: gpt-6-astra
 tier: 2
-status: open
+status: done
+completed: 2026-10-30T17:26:56-07:00
+report: docs/audit/cockpit-design/cdh-0033-implementation.md
 adopted_by: michou
 adopted: 2026-10-28T23:00:00-07:00
 depends_on: [CDH-0019]
