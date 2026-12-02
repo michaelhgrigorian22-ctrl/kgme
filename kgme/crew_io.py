@@ -45,6 +45,7 @@ from kgme import (
     events,
     ledger,
     loop,
+    merge,
     paths,
     review,
     review_io,
@@ -428,6 +429,13 @@ def run_task_trial(
             return None, None, "", f"the merge does not apply: {merged.stderr.strip()[:200]}"
         sha = run_git(["rev-parse", "HEAD"], where).stdout.strip()
         run_git(["config", "core.hooksPath", "control/git-hooks"], where)
+        # the clone never has the ignored three.js folder; it borrows main's by the merge
+        # trial's rule, as a link, since nothing writes in a trial (HANDOFF-0104, 0105)
+        vendor = merge.read_vendor_link(main, where)
+        if vendor is not None:
+            (where / "logs" / "scratch").mkdir(parents=True, exist_ok=True)
+            (where / "logs" / "scratch" / "vendor").symlink_to(vendor, target_is_directory=True)
+        linked = "vendor linked; " if vendor is not None else ""
         env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
         check = subprocess.run(
             ["make", "check"],
@@ -454,7 +462,7 @@ def run_task_trial(
                 green = False
             accepted = green if accepted is None else (accepted and green)
         run_git(["fetch", "--quiet", "--no-tags", str(where), f"HEAD:refs/crew/trial/{sha}"], main)
-        line = f"trial {sha[:12]}: make check {'green' if check.returncode == 0 else 'red'}"
+        line = f"{linked}trial {sha[:12]}: make check {'green' if check.returncode == 0 else 'red'}"
         return check.returncode == 0, accepted, sha, line
     finally:
         shutil.rmtree(where.parent, ignore_errors=True)
