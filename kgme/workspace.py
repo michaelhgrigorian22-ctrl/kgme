@@ -21,6 +21,7 @@ worktree; the record file; `chmod`; `killpg`; one ledger event on a quarantine.
 
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -48,6 +49,7 @@ from kgme.crew import (  # noqa: F401 - the pure names, re-exported (review cycl
     unit,
     workspace_name,
 )
+from kgme.merge import read_vendor_link
 from kgme.sync_git import run_git
 
 RECORDS = "workspaces"
@@ -110,6 +112,25 @@ def read_integration_head(main: Path, handoff: str) -> str:
     return run_git(["rev-parse", f"refs/heads/{branch}"], main).stdout.strip()
 
 
+def read_links(folder: str, names: list[str]) -> set[str]:
+    """Effect: the entries of `folder` that are symlinks, for `shutil.copytree` to leave out:
+    a link kept would write through to its target, and a link followed could copy anything."""
+    return {n for n in names if os.path.islink(os.path.join(folder, n))}
+
+
+def write_vendor_copy(main: Path, where: Path) -> bool:
+    """Effect: main's ignored `logs/scratch/vendor` (three.js) copied into the worktree at
+    `where` as a real folder, by the merge trial's rule (`kgme.merge.read_vendor_link`); True
+    when copied (HANDOFF-0105). A copy, not the trial's link: a builder writes in its
+    workspace, and through a link the write would land in main's folder."""
+    vendor = read_vendor_link(main, where)
+    if vendor is None:
+        return False
+    (where / "logs" / "scratch").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(vendor, where / "logs" / "scratch" / "vendor", ignore=read_links)
+    return True
+
+
 def run_create(settings: dict, main: Path, task: Task, run: str = "") -> tuple[Path, dict]:
     """Effect: the task's worktree on its branch from the integration head, its environment
     synced, and its record; `ValueError` when either exists already."""
@@ -131,6 +152,7 @@ def run_create(settings: dict, main: Path, task: Task, run: str = "") -> tuple[P
     base = read_integration_head(main, task.handoff)
     where.parent.mkdir(parents=True, exist_ok=True)
     run_git(["worktree", "add", "-q", "-b", branch, str(where), base], main, timeout=120)
+    vendor = write_vendor_copy(main, where)
     if (where / "uv.lock").is_file():
         subprocess.run(["uv", "sync", "--frozen", "--quiet"], cwd=where, check=True)
     record = {
@@ -145,6 +167,7 @@ def run_create(settings: dict, main: Path, task: Task, run: str = "") -> tuple[P
         "run": run,
         "created": events.now_iso(),
         "state": "open",
+        "vendor": vendor,
     }
     write_record(settings, main, name, record)
     return where, record
