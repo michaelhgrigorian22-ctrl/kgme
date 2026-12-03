@@ -10,16 +10,32 @@ Side effects: repositories, worktrees, and ledger streams under `tmp_path` and t
 temporary folder (the trial's, removed).
 """
 
+import re
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
 
-from kgme import config, ledger, merge, paths
+from kgme import config, ledger, merge, merge_rules, paths
 
 ROOT = paths.root()
-SETTINGS = config.read_config()
+
+
+def open_text(text: str) -> str:
+    return re.sub(
+        r"(?ms)^\[tracks\.design\].*?(?=^\[|\Z)",
+        lambda section: re.sub(r"(?m)^closed\s*=.*\n?", "", section.group(0)),
+        text,
+    )
+
+
+def write_open_config(dest: Path, text: str) -> None:
+    dest.write_text(open_text(text))
+
+
+SETTINGS = tomllib.loads(open_text(config.config_path().read_text()))
 # a stand-in for `make check`: red when the tree holds RED
 MAKEFILE = "check:\n\t@test ! -e RED\n"
 
@@ -65,8 +81,6 @@ def write_commit(repo: Path, branch: str, files: dict[str, str]) -> str:
 def read_wide_settings() -> str:
     """Pure over this repository's kgme.toml: the same settings with the design lanes widened
     to `control/` and `docs/` and the check made trivial, as a branch's own copy might be."""
-    import re
-
     text = (ROOT / "kgme.toml").read_text()
     text = re.sub(r"(?ms)^\[tracks\.design\].*?(?=^\[|\Z)", "", text)
     return text + '\n[tracks.design]\nlanes = ["control/", "docs/"]\ncheck = ["true"]\n'
@@ -218,6 +232,9 @@ def test_from_the_design_worktree_it_merges_in_the_main_checkout(tmp_path: Path)
 def test_the_post_commit_hook_line_lands_a_design_commit_within_a_minute(tmp_path: Path) -> None:
     """The hook's line, as `control/git-hooks/post-commit` runs it, in the background."""
     repo = write_repo(tmp_path)
+    write_open_config(repo / "kgme.toml", config.config_path().read_text())
+    run_git(repo, "add", "kgme.toml")
+    run_git(repo, "commit", "-q", "-m", "main's settings, open")
     hooks = tmp_path / "hooks"
     hooks.mkdir()
     (hooks / "post-commit").write_text(
@@ -428,12 +445,10 @@ def test_c2_f5_an_open_intent_whose_commit_already_landed_is_closed_once(tmp_pat
 @pytest.mark.blocking
 def test_c3_f12_a_branch_kgme_toml_never_governs_a_merge_into_main(tmp_path: Path, capsys) -> None:
     """The CLI reads the main checkout's kgme.toml, whichever checkout starts it."""
-    import shutil
-
     from kgme import cli
 
     repo = write_repo(tmp_path)
-    shutil.copy(ROOT / "kgme.toml", repo / "kgme.toml")  # no [tracks]: the default lanes
+    write_open_config(repo / "kgme.toml", config.config_path().read_text())
     run_git(repo, "add", "kgme.toml")
     run_git(repo, "commit", "-q", "-m", "main's settings")
     run_git(repo, "branch", "-f", "design", "main")
@@ -461,8 +476,9 @@ def test_c3_f12_the_design_worktree_runs_the_main_checkouts_merge(tmp_path: Path
     repo = write_repo(tmp_path)
     run_git(repo, "branch", "-f", "design", "main")  # design predates the code
     shutil.copytree(ROOT / "kgme", repo / "kgme", ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("pyproject.toml", "uv.lock", "kgme.toml"):
+    for name in ("pyproject.toml", "uv.lock"):
         shutil.copy(ROOT / name, repo / name)
+    write_open_config(repo / "kgme.toml", config.config_path().read_text())
     (repo / "control" / "git-hooks").mkdir(parents=True)
     shutil.copy(drafted, repo / "control" / "git-hooks" / "post-commit")
     run_git(repo, "add", "-A")
@@ -835,3 +851,61 @@ def test_c10_git_output_that_is_not_utf8_after_the_landing_is_blocking(
     assert kept in closing[0]["summary"] and synced == []
     monkeypatch.setattr(merge, "run_git", real)
     assert merge.read_sha(repo, kept), "the recovery ref is intact"
+
+
+def closed_text(text: str) -> str:
+    opened = open_text(text)
+    return re.sub(r"(?m)^\[tracks\.design\]\n", '[tracks.design]\nclosed = "ADR-033"\n', opened)
+
+
+def read_closed_text() -> str:
+    return closed_text(config.config_path().read_text())
+
+
+@pytest.mark.blocking
+def test_f2026_12_03_closed_text_reads_the_key_once_whether_or_not_the_input_has_it() -> None:
+    real = config.config_path().read_text()
+    for given in (open_text(real), closed_text(real), closed_text(closed_text(real))):
+        settings = tomllib.loads(closed_text(given))
+        assert merge_rules.read_closed(settings, "design") == "ADR-033"
+        assert merge_rules.read_closed(tomllib.loads(open_text(given)), "design") == ""
+
+
+@pytest.mark.blocking
+def test_f2026_12_03_a_closed_key_in_the_input_is_dropped_and_the_lanes_kept() -> None:
+    closed = tomllib.loads(read_closed_text())
+    assert merge_rules.read_closed(closed, "design") == "ADR-033"
+    opened = tomllib.loads(open_text(read_closed_text()))
+    assert merge_rules.read_closed(opened, "design") == ""
+    assert opened["tracks"]["design"]["lanes"] == closed["tracks"]["design"]["lanes"]
+    assert merge_rules.read_lanes(opened, "design")
+
+
+@pytest.mark.blocking
+def test_f2026_12_03_the_module_settings_are_open_with_the_real_lanes() -> None:
+    assert merge_rules.read_closed(SETTINGS, "design") == ""
+    assert merge_rules.read_lanes(SETTINGS, "design")
+    closed = tomllib.loads(read_closed_text())
+    assert SETTINGS["tracks"]["design"]["lanes"] == closed["tracks"]["design"]["lanes"]
+
+
+@pytest.mark.blocking
+def test_f2026_12_03_the_cli_lands_from_a_fixture_written_from_closed_input(
+    tmp_path: Path, capsys
+) -> None:
+    from kgme import cli
+
+    repo = write_repo(tmp_path)
+    (repo / "kgme.toml").write_text(read_closed_text())
+    run_git(repo, "add", "kgme.toml")
+    run_git(repo, "commit", "-q", "-m", "main's settings, closed")
+    assert cli.main(["merge", "design", "--base", str(repo)]) == 2
+    err = capsys.readouterr().err
+    assert "closed" in err and "ADR-033" in err
+    write_open_config(repo / "kgme.toml", read_closed_text())
+    run_git(repo, "add", "kgme.toml")
+    run_git(repo, "commit", "-q", "-m", "main's settings, open")
+    sha = write_commit(repo, "design", {"docs/design/open.md": "o\n"})
+    assert cli.main(["merge", "design", "--base", str(repo)]) == 0
+    landed = subprocess.run(["git", "merge-base", "--is-ancestor", sha, "main"], cwd=repo)
+    assert landed.returncode == 0
