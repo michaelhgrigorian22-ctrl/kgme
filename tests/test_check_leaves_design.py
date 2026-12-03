@@ -4,6 +4,8 @@ import pytest
 
 from kgme import merge, merge_rules, paths
 
+pytestmark = pytest.mark.blocking
+
 ROOT = paths.root()
 SUITES = (
     "tests/test_design_precision.py",
@@ -54,7 +56,6 @@ def write_tripwires(monkeypatch, calls: list[str]) -> None:
     monkeypatch.setattr(merge, "run_trial", tripped("run_trial"))
 
 
-@pytest.mark.blocking
 def test_merge_refuses_a_closed_track(tmp_path, monkeypatch, capsys):
     calls: list[str] = []
     write_tripwires(monkeypatch, calls)
