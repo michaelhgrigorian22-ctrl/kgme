@@ -24,6 +24,10 @@ AUDIT_TOKEN = re.compile(r"audit=(?P<audit>AUDIT-\d{4})")
 SHA_TOKEN = re.compile(r"\bsha=(?P<sha>[0-9a-f]{6,})")
 RULED_TOKEN = re.compile(r"\bruled=(?P<ids>[F0-9,]+|-)")
 FAILING_TOKEN = re.compile(r"\bfailing=(?P<count>\d+)")
+TREE_CHARS = 32
+TREE_TOKEN = re.compile(rf"\btree=(?P<tree>[0-9a-f]{{{TREE_CHARS}}})\b")
+CHECK_TOKEN = re.compile(r"\bcheck=\S+")
+FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (?P<test>\S+)", re.MULTILINE)
 STATE_CHUNK_CHARS = 150
 CYCLES_TO_ARBITERS = 2  # the reader's two-cycle rule: the finding goes to the arbiters
 GATES_WITHOUT_PROGRESS = 3  # amendment 16 (c)
@@ -98,9 +102,35 @@ def gate_failures(code: int, output: str) -> int:
     return max(found, 1)
 
 
-def gate_summary(handoff: str, code: int, failing: int) -> str:
+def gate_summary(handoff: str, code: int, failing: int, tree: str = "") -> str:
     """The `gate:` note's summary `loop_state` reads back."""
-    return f"review:{handoff} gate {'green' if code == 0 else 'red'} failing={failing}"
+    line = f"review:{handoff} gate {'green' if code == 0 else 'red'} failing={failing}"
+    return f"{line} tree={tree[:TREE_CHARS]}" if tree else line
+
+
+def same_tree(tree: str, recorded: str) -> bool:
+    return len(recorded) == TREE_CHARS and tree[:TREE_CHARS] == recorded
+
+
+def failed_tests(output: str) -> list[str]:
+    return list(dict.fromkeys(m["test"] for m in FAILED_TEST.finditer(output)))
+
+
+def green_gate(handoff_events: list[dict]) -> tuple[str, int] | None:
+    gates = [
+        e
+        for e in handoff_events
+        if e["kind"] == "note" and (e.get("key") or "").startswith("gate:")
+    ]
+    if not gates:
+        return None
+    last = gates[-1]
+    summary = last.get("summary") or ""
+    tree = TREE_TOKEN.search(summary)
+    if " gate green " not in summary or not tree or CHECK_TOKEN.search(summary):
+        return None
+    number = last["key"].rsplit(":", 1)[-1]
+    return tree["tree"], int(number) if number.isdigit() else len(gates)
 
 
 @dataclass(frozen=True)
