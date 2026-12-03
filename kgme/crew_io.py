@@ -43,6 +43,7 @@ from pathlib import Path, PurePosixPath
 from kgme import (
     conductor,
     crew,
+    crew_cost,
     crew_resume,
     events,
     ledger,
@@ -813,6 +814,8 @@ def run_crew_steps(
             folder / f"planner-{cycle}.txt",
         )
     )
+    cost = crew_cost.task_cost(ledger.read(places.dirs, stream="ledger"))
+    planner = crew_cost.carry(planner, crew_cost.request_line(cost))
     plan_reviewer = other_vendor_reviewer(vendor_of(planner_model), settings)
     reused = crew_resume.run_reused_plan(progress, places, folder, fresh)
     if reused is not None:
@@ -855,6 +858,11 @@ def run_crew_steps(
     if start.leftover:
         return crew_resume.run_leftover(progress, places, start.leftover)
     print(crew_resume.start_line(handoff, tasks, start))
+    forecast = crew_cost.forecast_line(
+        crew_cost.building(start), len(start.gate), cost, crew_cost.read_power()
+    )
+    print(forecast)
+    ledger.append(_event(handoff, run, "note", "forecast", intent, forecast), places.dirs)
     done, stopped = set(start.done), set(start.waiting)
     builders = crew_resume.done_builders(tasks, start)
     state["tasks"] += crew_resume.done_rows(tasks, start)
