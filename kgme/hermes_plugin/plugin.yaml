@@ -1,0 +1,4 @@
+name: kgme-fence
+version: 0.1.0
+description: KGME's fence on every tool call; runs ~/.hermes/hooks/kgme-fence --plugin with the session's base (HANDOFF-0079)
+provides_hooks: [pre_tool_call]
