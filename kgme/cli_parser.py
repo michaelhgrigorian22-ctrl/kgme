@@ -134,6 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     override = review_actions.add_parser("override", help="Michou's override of a halt")
     override.add_argument("--handoff", required=True)
     override.add_argument("--reason", required=True)
+    review_actions.add_parser("audit-id", help="reserve the next AUDIT id and print it (0110)")
     arbitrate = review_actions.add_parser(
         "arbitrate", help="send one finding to the arbiter pair of [models] arbiters (0043)"
     )
