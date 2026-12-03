@@ -252,8 +252,10 @@ def run_cycle(
         review_parse.default_unclassed_to_advisory(findings), state.rulings
     )
     verdict_word = review_parse.verdict(findings)
-    number = review_io.read_next_audit_number(places.audit_dir)
-    audit_id = f"AUDIT-{number:04d}"
+    from kgme import audit_ids
+
+    audit_id = audit_ids.run_reserve(places)
+    number = int(audit_id.removeprefix("AUDIT-"))
     audit_path = places.audit_dir / f"{audit_id}-review-{handoff.lower()}-cycle-{cycle}.md"
     audit_body = review_text.audit_text(
         number, handoff, cycle, sha, model, findings, verdict_word, raw
