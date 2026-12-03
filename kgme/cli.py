@@ -212,12 +212,12 @@ def run_review(args: argparse.Namespace) -> int:
     # the settled rulings this cycle knew before its gate, named in its intent (cycle 2 F8)
     seen = review.loop_state(review_io.read_handoff_events(args.handoff, places.dirs)).rulings
     if not args.skip_check and not args.dry_run:
-        code, output = review_io.run_make_check(places.tree)
+        code, output, tree = review_io.run_make_check(places.tree)
         if code != 0:
             print(output[-1500:], file=sys.stderr)
             print("kgme review: make check failed; a red gate is not reviewed", file=sys.stderr)
-            return review_run.write_gate(args.handoff, code, output, places, arbiter)
-        review_run.write_gate(args.handoff, code, output, places, arbiter)
+            return review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
+        review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
     model = args.reviewer or settings["models"]["reviewer"]
     dispositions = review_io.read_text(Path(args.dispositions)) if args.dispositions else ""
     return review_run.run_cycle(
