@@ -19,7 +19,11 @@ only an OS-level sandbox gives. The rules:
   the `workdir` is, or, outside, when its text read after quote removal and case-folding
   (`flat`) changes directory or names the root, when it does not lex, when it expands a
   variable, a substitution or a brace, or when it names a path that resolves inside;
-- `execute_code` is refused everywhere; `write_file` and `patch` write inside only under
+- the tool's name is normalised first (`normalise`, HANDOFF-0079 §2.2), and refusals quote it
+  as sent; a code tool (`runs_code`: `CODE_TOOLS`, every `mcp__<server>__<tool>`, a scripted
+  `cronjob_manage`, and any tool on no list) is refused while the base is inside the root or
+  unknown; a plain tool (`PLAIN_TOOLS`) goes through `judge_other`;
+- `write_file` and `patch` write inside only under
   `<checkout>/docs/handoff|adr|readers/` and `<checkout>/docs/STATUS.md`, every path absolute;
   Delete and Move are judged on the entry itself;
 - any other tool naming a path inside the root must be a read tool (`READ_TOOLS`).
@@ -30,7 +34,7 @@ Outputs: `Verdict`s. Side effects: none; everything here is pure.
 
 import shlex
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from kgme.hermes_fence_parse import (
@@ -54,9 +58,45 @@ from kgme.hermes_fence_parse import (
 ENV = "/usr/bin/env"
 TERMINAL_TOOLS = ("terminal",)
 WRITE_TOOLS = ("write_file", "patch")
-CODE_TOOLS = ("execute_code",)
+# Tools that run code (HANDOFF-0079 §2.3; AUDIT-0186 (c)), and every `mcp__<server>__<tool>`
+# (`MCP_PREFIX`); any tool on no list is presumed to run code as well (`runs_code`).
+CODE_TOOLS = ("execute_code", "process_manage", "browser_exec", "browser_cdp", "computer_use",
+              "manage_catalog")  # fmt: skip
+# A code tool only with a non-empty `script` or a true `no_agent`
+# (`~/.hermes/hermes-agent/tools/cronjob_tools.py:674-684`); else a plain tool.
+CRONJOB = "cronjob_manage"
 # Tools that only read; any tool not named here that names a path in the repo is refused.
 READ_TOOLS = ("read_file", "search_files", "skill_view", "skills_list")
+# Tools that run no code: AUDIT-0186 (c)'s list (`toolsets.py:11-36`, `:72-151`), then the six
+# HANDOFF-0079 §2.3 adds (`connectors__*` is `CONNECTOR_PREFIX`). Judged by `judge_other`,
+# except the write and read tools, which keep their own rules.
+PLAIN_TOOLS = (
+    "web_search", "web_extract", "x_search", "read_file", "search_files", "write_file", "patch",
+    "vision_analyze", "video_analyze", "image_generate", "video_generate", "xai_video_edit",
+    "xai_video_extend", "skills_list", "skill_view", "text_to_speech", "todo_list", "memory",
+    "session_search", "clarify", "kanban_show", "kanban_list", "kanban_complete", "kanban_block",
+    "kanban_request_review", "kanban_request_changes", "kanban_heartbeat", "kanban_comment",
+    "kanban_link", "kanban_unblock", "kanban_attach", "kanban_attach_url", "kanban_attachments",
+    "browser_dialog", "browser_vault", "read_terminal", "close_terminal", "desktop_preview",
+    "drive_preview", "annotate_preview", "read_window_below", "focus_pane", "react_to_message",
+    "gui_tour", "show_tip", "set_theme", "setup_beat", "tool_search", "tool_describe",
+    "delegate_task", "kanban_create", "manage_connections", "skill_manage", "desktop_project",
+)  # fmt: skip
+CONNECTOR_PREFIX = "connectors__"
+# The OAuth wire prefix, stripped once when the rest holds no `__`
+# (`agent/anthropic_adapter.py:548-556`); `mcp__<server>__<tool>` stays as sent.
+MCP_PREFIX = "mcp__"
+# Hermes maps these before the hook (`agent/transports/anthropic.py:12-23`); the fence maps
+# them again, as defence in depth (HANDOFF-0079 §2.2).
+ALIASES = {
+    "chat_history_lookup": "session_search",  # OAuth alias, agent/anthropic_adapter.py:327
+    "context_notes": "memory",  # OAuth alias, agent/anthropic_adapter.py:327
+    "todo": "todo_list",  # ~/.hermes/hermes-agent/tools/todo_tool.py:287
+    "cronjob": "cronjob_manage",  # model_tools.py:636-639
+    "process": "process_manage",  # model_tools.py:636-639
+    "tour": "gui_tour",  # model_tools.py:636-639
+    "tip": "show_tip",  # model_tools.py:636-639
+}
 GIT_READS = ("status", "log", "diff", "show")
 SYSTEM_PATH = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 KGME_REFUSED = {
@@ -132,9 +172,32 @@ def clean_env(environ: Mapping[str, str], home: str, programs: Mapping[str, str]
     return {"HOME": home, "PATH": child_path(programs), **kept}
 
 
+def normalise(name: str) -> str:
+    """Pure: the name the fence judges a tool by: one `mcp__` prefix stripped when the rest
+    holds no `__`, then an alias mapped to its target (`ALIASES`); `mcp__<server>__<tool>` and
+    `connectors__<connector>__<tool>` stay as sent."""
+    rest = name.removeprefix(MCP_PREFIX)
+    bare = rest if rest != name and rest and "__" not in rest else name
+    return ALIASES.get(bare, bare)
+
+
+def runs_code(name: str, args: Mapping) -> bool:
+    """Pure: the tool, by its normalised name, runs code: on `CODE_TOOLS`, any
+    `mcp__<server>__<tool>`, a `cronjob_manage` with a non-empty `script` or a true
+    `no_agent`, or any tool on no list. The terminal, write and read tools have their own
+    rules and are not code tools here."""
+    if name in CODE_TOOLS or name.startswith(MCP_PREFIX):
+        return True
+    if name == CRONJOB:
+        return bool(args.get("script")) or bool(args.get("no_agent"))
+    known = (*TERMINAL_TOOLS, *WRITE_TOOLS, *READ_TOOLS, *PLAIN_TOOLS)
+    return not (name in known or name.startswith(CONNECTOR_PREFIX))
+
+
 def wanted(call: Call, homes: tuple[str, ...]) -> tuple[set[str], set[str]]:
-    """Pure: the absolute path texts the policy will look up for this call: those to resolve
-    fully, and the Delete and Move entries."""
+    """Pure: the absolute path texts the policy will look up for this call, by its normalised
+    name: those to resolve fully, and the Delete and Move entries."""
+    call = replace(call, name=normalise(call.name))
     texts: set[str] = set()
     entries: set[str] = set()
     if call.process_dir:
@@ -321,15 +384,26 @@ def judge_other(call: Call, facts: Facts) -> Verdict:
     return ALLOW
 
 
-def judge(call: Call, facts: Facts) -> Verdict:
-    """Pure: the verdict on one tool call."""
+def judge_named(call: Call, facts: Facts, sent: str) -> Verdict:
+    """Pure: the verdict on one tool call by its normalised name, `sent` the name as sent."""
     if call.name in TERMINAL_TOOLS:
         return judge_terminal(call, facts)
-    if call.name in CODE_TOOLS:
-        return block("execute_code is refused: it runs in Hermes's session directory, which "
-                     "never reaches the hook; dispatch through kgme")  # fmt: skip
     if call.name in WRITE_TOOLS:
         return judge_write(call, facts)
     if call.name in READ_TOOLS:
         return ALLOW
+    if runs_code(call.name, call.args):
+        return block(f"`{sent}` runs code (or is on no list, so is presumed to) where the "
+                     "session's base is inside ~/Projects/KGME or unknown; dispatch through "
+                     "kgme")  # fmt: skip
     return judge_other(call, facts)
+
+
+def judge(call: Call, facts: Facts) -> Verdict:
+    """Pure: the verdict on one tool call, judged by its normalised name; a refusal quotes the
+    name as sent."""
+    sent, name = call.name, normalise(call.name)
+    verdict = judge_named(replace(call, name=name), facts, sent)
+    if verdict.allow or name == sent or f"`{sent}`" in verdict.reason:
+        return verdict
+    return Verdict(False, f"{verdict.reason} (sent as `{sent}`)")
