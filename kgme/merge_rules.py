@@ -91,6 +91,10 @@ def read_lanes(settings: dict, track: str) -> tuple[str, ...]:
     return tuple(configured) if configured else DEFAULT_LANES.get(track, ())
 
 
+def read_closed(settings: dict, track: str) -> str:
+    return str(settings.get("tracks", {}).get(track, {}).get("closed") or "")
+
+
 def lane_paths(changed: list[str], lanes: tuple[str, ...]) -> list[str]:
     """Pure: the changed paths outside every lane, sorted. A lane ending in `/` holds its
     folder; any other lane is a glob matched against the whole path."""
