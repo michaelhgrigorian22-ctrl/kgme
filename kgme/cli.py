@@ -180,6 +180,11 @@ def run_review(args: argparse.Namespace) -> int:
     if args.action == "override":
         print(review_io.write_override(args.handoff, args.reason, places))
         return 0
+    if args.action == "audit-id":
+        from kgme import audit_ids
+
+        print(audit_ids.run_reserve(places))
+        return 0
     if args.action == "arbitrate":
         template, refused = read_arbiters(settings)
         if refused:
