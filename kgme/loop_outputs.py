@@ -35,6 +35,7 @@ HANDOFF_ID = re.compile(r"^HANDOFF-[0-9A-Za-z-]{1,40}$")
 SECTION = re.compile(r"^## Outputs[ \t]*\n(?P<body>.*?)(?=^## |\Z)", re.M | re.S)
 TICKED = re.compile(r"`([^`\s]+)`")
 FILE_NAME = re.compile(r"^[\w.-]*\w\.\w+$")
+BARE_NAMES = ("Makefile",)
 
 
 def parse_outputs(text: str) -> list[str]:
@@ -50,7 +51,7 @@ def parse_outputs(text: str) -> list[str]:
         parts = PurePosixPath(entry.rstrip("/")).parts
         if not parts or entry.startswith(("/", "~", "-")) or ".." in parts:
             continue
-        if "/" not in entry and not FILE_NAME.match(entry):
+        if "/" not in entry and entry not in BARE_NAMES and not FILE_NAME.match(entry):
             continue
         if entry not in found:
             found.append(entry)
