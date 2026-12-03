@@ -19,9 +19,10 @@ Hermes's own process, weaker than an OS-level sandbox.
 Inputs: the hook's JSON on stdin; the root and the real home from the password database; the
 paths file.
 Outputs: exit 0 to allow (a `modify` directive on stdout when the call is rewritten), 2 to block
-with the reason on stderr.
-Side effects: `read_*` resolve paths, list folders, expand globs and read the paths file;
-nothing is written.
+with the reason on stderr; the hook script (`wrapper`) adds, in plugin mode only, exit
+`FENCE_UNAVAILABLE` when the fence cannot run (HANDOFF-0079 §1).
+Side effects: `read_*` resolve paths (the plugin's `base` and `live_cwd` among them), list
+folders, expand globs and read the paths file; nothing is written.
 """
 
 import glob
@@ -41,6 +42,8 @@ ROOT_UNDER_HOME = Path("Projects/KGME")
 BRAIN = "brain"
 TRUSTED_KGME = Path(".venv/bin/kgme")
 PINNED_UNDER_HOME = Path(".hermes/hooks/kgme-fence.paths")
+# The hook script's exit in plugin mode when the fence itself cannot run (HANDOFF-0079 §1).
+FENCE_UNAVAILABLE = 3
 
 
 def fold(name: str) -> str:
@@ -123,9 +126,19 @@ def read_pinned(home: str) -> dict[str, str] | str:
     return programs
 
 
+def read_optional(text: str | None, listings: dict) -> str | None:
+    """Effect (through `read_canonical`, which resolves symlinks and lists folders): the
+    canonical text of an optional path, the plugin's `base` or `live_cwd`.
+    Inputs: an absolute path text or None, and the shared folder listings.
+    Output: the path canonical as a string, or None when `text` is None.
+    Reads: the path's components on disk, as `read_canonical` does."""
+    return None if text is None else str(read_canonical(text, listings))
+
+
 def read_facts(call: Call, root: Path, environ: Mapping[str, str], home: str,
                programs: Mapping[str, str]) -> Facts:  # fmt: skip
-    """Effect: everything the policy needs, read once."""
+    """Effect: everything the policy needs, read once; the plugin's `base` and `live_cwd`
+    canonical as every other path is."""
     listings: dict = {}
     homes = tuple(dict.fromkeys(h for h in (home, environ.get("HOME")) if h))
     real_root = read_canonical(str(root), listings)
@@ -139,6 +152,8 @@ def read_facts(call: Call, root: Path, environ: Mapping[str, str], home: str,
         brain=read_canonical(str(real_root / BRAIN), listings),
         programs=programs,
         env=clean_env(environ, home, programs),
+        base=read_optional(call.base, listings),
+        live_cwd=read_optional(call.live_cwd, listings),
     )
 
 
@@ -162,17 +177,34 @@ def run_decide(text: str, root: Path, environ: Mapping[str, str], home: str | Pa
 
 def wrapper(python: str) -> str:
     """Pure: the hook script Hermes runs, `~/.hermes/hooks/kgme-fence`: this module under the
-    repository's own interpreter, isolated (`-I`), every failure turned into exit 2."""
+    repository's own interpreter, isolated (`-I`), in one of two modes. With no argument (the
+    shell hook) every failure is exit 2. With `--plugin` (HANDOFF-0079 §1) exits 0 and 2 pass
+    through with their stdout, and every other failure (a missing interpreter, one that is not
+    executable, any other exit) is `FENCE_UNAVAILABLE`, `kgme-fence: fence unavailable:
+    <cause>` on stderr, so the plugin's block names the cause."""
     quoted = shlex.quote(python)
+    gone = FENCE_UNAVAILABLE
     return (
         "#!/bin/sh\n"
         "# kgme-fence: Hermes's pre_tool_call hook inside ~/Projects/KGME (HANDOFF-0073).\n"
         "# Written by `python -m kgme.hermes_fence --print-wrapper`; it fails closed.\n"
+        "# No argument: the shell hook, every failure exits 2. `--plugin`: exits 0 and 2 pass\n"
+        f"# through, every other failure exits {gone}, the fence unavailable (HANDOFF-0079).\n"
         f"py={quoted}\n"
-        'if [ ! -x "$py" ]; then echo "kgme-fence: $py is missing; refusing" >&2; exit 2; fi\n'
+        'if [ "$#" -eq 1 ] && [ "$1" = "--plugin" ]; then plugin=1; else plugin=0; fi\n'
+        "unavailable() {\n"
+        '  if [ "$plugin" -eq 1 ]; then\n'
+        f'    echo "kgme-fence: fence unavailable: $1" >&2; exit {gone}\n'
+        "  fi\n"
+        '  echo "kgme-fence: $1; refusing" >&2; exit 2\n'
+        "}\n"
+        'if [ ! -e "$py" ]; then unavailable "$py is missing"; fi\n'
+        'if [ -d "$py" ] || [ ! -x "$py" ]; then unavailable "$py is not executable"; fi\n'
         '"$py" -I -m kgme.hermes_fence\n'
-        'if [ "$?" -eq 0 ]; then exit 0; fi\n'
-        "exit 2\n"
+        "code=$?\n"
+        'if [ "$code" -eq 0 ]; then exit 0; fi\n'
+        'if [ "$code" -eq 2 ]; then exit 2; fi\n'
+        'unavailable "$py -I -m kgme.hermes_fence ended with exit $code"\n'
     )
 
 
