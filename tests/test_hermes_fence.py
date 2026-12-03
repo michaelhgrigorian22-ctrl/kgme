@@ -217,7 +217,7 @@ def test_the_hook_exits_2_to_block_and_prints_hermes_modify_to_allow(home: Path)
 
 
 @pytest.mark.blocking
-def test_the_wrapper_fails_closed_without_its_interpreter(tmp_path: Path) -> None:
+def test_the_wrapper_fails_closed_without_its_interpreter_in_hook_mode(tmp_path: Path) -> None:
     hook = tmp_path / "kgme-fence"
     hook.write_text(fence.wrapper(str(tmp_path / "missing" / "python")))
     hook.chmod(0o755)
