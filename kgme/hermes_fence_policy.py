@@ -180,7 +180,9 @@ class Facts:
     Move entry with its final component kept, the brain and its trusted `kgme`, the pinned
     programs (every name of `PINNED`), the clean env, and the session's base and live
     directory when the plugin sent them (HANDOFF-0079 §2.1; None when unknown), which decide the
-    regime (`outside_regime`). Every path is canonical."""
+    regime (`outside_regime`), and why the paths file failed, when it did (`unpinned`,
+    HANDOFF-0079 §2.5: then no program is pinned and only KGME calls are refused). Every path
+    is canonical."""
 
     root: Path
     homes: tuple[str, ...]
@@ -192,6 +194,7 @@ class Facts:
     env: Mapping[str, str]
     base: str | None = None
     live_cwd: str | None = None
+    unpinned: str | None = None
 
 
 def block(reason: str) -> Verdict:
@@ -635,11 +638,19 @@ def judge_strict(call: Call, facts: Facts, why: str) -> Verdict:
     return Verdict(True, "", {**call.args, "command": command})
 
 
+def kgme_call(call: Call, facts: Facts, outside: bool = False) -> str | None:
+    """Pure: why a terminal call is a KGME call, judged by the inside rules and so rewritten
+    with the pinned programs, in the outside regime when `outside`; None for any other call."""
+    if call.name not in TERMINAL_TOOLS or not isinstance(call.args.get("command"), str):
+        return None
+    return why_outside(call, facts) if outside else why_inside(call, facts)
+
+
 def judge_terminal(call: Call, facts: Facts, outside: bool = False) -> Verdict:
     """Pure: the terminal rule, in the outside regime when `outside`."""
     if not isinstance(call.args.get("command"), str):
         return block("the terminal call names no command")
-    why = why_outside(call, facts) if outside else why_inside(call, facts)
+    why = kgme_call(call, facts, outside)
     return ALLOW if why is None else judge_strict(call, facts, why)
 
 
@@ -699,13 +710,17 @@ def judge_other(call: Call, facts: Facts, outside: bool = False) -> Verdict:
 def judge_named(call: Call, facts: Facts, sent: str) -> Verdict:
     """Pure: the verdict on one tool call by its normalised name, `sent` the name as sent: a
     read tool passes, the fence's own files are refused in both regimes, then the regime's
-    rules."""
+    rules. With the paths file failed (`facts.unpinned`), a KGME call is refused naming it,
+    and every other call is judged as usual (HANDOFF-0079 §2.5)."""
     if call.name in READ_TOOLS:
         return ALLOW
     own = own_problem(call, facts)
     if own:
         return block(f"`{sent}`: {own}")
     outside = outside_regime(facts)
+    why = kgme_call(call, facts, outside) if facts.unpinned else None
+    if why:
+        return block(f"{facts.unpinned}; refusing this KGME call ({why})")
     if call.name in TERMINAL_TOOLS:
         return judge_terminal(call, facts, outside)
     if call.name in WRITE_TOOLS:

@@ -13,7 +13,8 @@ module reads what the policy asks about, once, into `Facts`:
   subprocesses a profile home (`hermes_constants.py:821-844`);
 - the programs come from `~/.hermes/hooks/kgme-fence.paths` under that home, which install.sh
   writes once, never from Hermes's inherited `PATH`; a missing, unreadable or malformed file,
-  or a pinned path that is not an executable file, refuses every call (AUDIT-0178 F10).
+  or a pinned path that is not an executable file, refuses every KGME call (AUDIT-0178 F10;
+  HANDOFF-0079 §2.5).
 Limits, stated in the report: the threat model of `kgme.hermes_fence_policy`; the hook runs in
 Hermes's own process, weaker than an OS-level sandbox.
 Inputs: the hook's JSON on stdin; the root and the real home from the password database; the
@@ -25,6 +26,7 @@ Side effects: `read_*` resolve paths (the plugin's `base` and `live_cwd` among t
 folders, expand globs and read the paths file; nothing is written.
 """
 
+import dataclasses
 import glob
 import json
 import os
@@ -159,8 +161,9 @@ def read_facts(call: Call, root: Path, environ: Mapping[str, str], home: str,
 
 def run_decide(text: str, root: Path, environ: Mapping[str, str], home: str | Path) -> Verdict:
     """Effect (through `read_facts`): the verdict on the hook's stdin; an unreadable or
-    unrecognised payload is refused (fail closed), naming its keys and never its values, and
-    so is every call when the paths file is missing or malformed."""
+    unrecognised payload is refused (fail closed), naming its keys and never its values; when
+    the paths file fails, no program is pinned and `Facts.unpinned` says why, so the policy
+    refuses every KGME call (HANDOFF-0079 §2.5)."""
     try:
         payload = json.loads(text)
     except ValueError:
@@ -170,9 +173,9 @@ def run_decide(text: str, root: Path, environ: Mapping[str, str], home: str | Pa
         keys = sorted(payload) if isinstance(payload, Mapping) else type(payload).__name__
         return block(f"unrecognised hook payload (keys: {keys}); refusing")
     programs = read_pinned(str(home))
-    if isinstance(programs, str):
-        return block(f"{programs}; refusing")
-    return judge(call, read_facts(call, root, environ, str(home), programs))
+    unpinned = programs if isinstance(programs, str) else None
+    facts = read_facts(call, root, environ, str(home), {} if unpinned else programs)
+    return judge(call, dataclasses.replace(facts, unpinned=unpinned))
 
 
 def wrapper(python: str) -> str:
