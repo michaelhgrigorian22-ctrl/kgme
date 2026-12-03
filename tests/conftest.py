@@ -10,7 +10,7 @@ Side effects: `KGME_CONDUCTOR` unset for each test, restored after it.
 
 import pytest
 
-from kgme import crew_cost
+from kgme import crew_cost, crew_io
 
 
 @pytest.fixture(autouse=True)
@@ -20,4 +20,4 @@ def _no_conductor(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _mains_power(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(crew_cost, "read_power", lambda: crew_cost.Power(False, None))
+    monkeypatch.setattr(crew_io, "read_power", lambda: crew_cost.Power(False, None))
