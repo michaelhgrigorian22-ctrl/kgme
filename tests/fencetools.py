@@ -5,15 +5,20 @@ a brain, a work checkout and the brain's `.venv/bin/kgme`; a folder outside it; 
 stand-in programs, pinned in `<home>/.hermes/hooks/kgme-fence.paths`; and calls to the fence
 as Hermes's hook payload carries them (`agent/shell_hooks.py:1-5`, `:87-106`).
 Inputs: `tmp_path`.
-Outputs: paths, environments, `Verdict`s.
-Side effects: files under `tmp_path`.
+It also reads the `Facts` for one payload (`read_facts_for`) and runs the hook script
+`fence.wrapper` prints against a stub interpreter (`write_stub`, `run_hook`; HANDOFF-0079).
+Outputs: paths, environments, `Verdict`s, `Facts`, finished processes.
+Side effects: files under `tmp_path`; the hook script runs as a subprocess.
 """
 
 import json
+import shlex
+import subprocess
 from pathlib import Path
 
 from kgme import hermes_fence as fence
-from kgme.hermes_fence_policy import Verdict
+from kgme.hermes_fence_parse import parse
+from kgme.hermes_fence_policy import Facts, Verdict
 
 PROGRAMS = ("git", "ls", "cat", "grep", "rg", "uv", "claude", "codex")
 PINNED = ("git", "uv", "claude", "codex")
@@ -88,3 +93,37 @@ def inside(home: Path, command: str, **kw) -> Verdict:
 
 def patch(*ops: str) -> dict:
     return {"mode": "patch", "patch": "*** Begin Patch\n" + "".join(ops) + "*** End Patch\n"}
+
+
+def read_facts_for(home: Path, payload: dict) -> Facts:
+    """Effect (through `fence.read_facts`, which resolves paths and lists folders): the `Facts`
+    the fence reads for one hook payload, the fixture root and real home in force.
+    Inputs: the fixture home and a payload as the hook or the plugin sends it.
+    Output: the `Facts`. Reads the paths file under `home` and every path the payload names."""
+    call = parse(payload)
+    assert call is not None, payload
+    programs = fence.read_pinned(str(home))
+    assert not isinstance(programs, str), programs
+    return fence.read_facts(call, home / "KGME", env_of(home), str(home), programs)
+
+
+def write_stub(folder: Path, code: int, stdout: str = "", mode: int = 0o755) -> Path:
+    """Effect (writes `<folder>/python`): a stand-in interpreter that prints `stdout` and exits
+    `code` whatever its arguments, at file mode `mode`.
+    Inputs: a folder, an exit code, the text to print, a file mode. Output: the stub's path."""
+    stub = folder / "python"
+    stub.write_text(f"#!/bin/sh\nprintf '%s' {shlex.quote(stdout)}\nexit {code}\n")
+    stub.chmod(mode)
+    return stub
+
+
+def run_hook(folder: Path, python: Path, *args: str) -> subprocess.CompletedProcess:
+    """Effect (writes `<folder>/kgme-fence`, then runs it): the hook script `fence.wrapper`
+    prints for `python`, run with `args` (none in hook mode, `--plugin` in plugin mode) on an
+    empty payload. Inputs: a folder, an interpreter path, the script's arguments.
+    Output: the finished process: its exit code, stdout and stderr."""
+    hook = folder / "kgme-fence"
+    hook.write_text(fence.wrapper(str(python)))
+    hook.chmod(0o755)
+    return subprocess.run([str(hook), *args], input="{}", capture_output=True, text=True,
+                          check=False)  # fmt: skip
