@@ -179,6 +179,9 @@ def build_parser() -> argparse.ArgumentParser:
     crew_parser.add_argument(
         "--stall-minutes", type=float, default=15, help="ledger silence with no live call"
     )
+    crew_parser.add_argument(
+        "--fresh", action="store_true", help="plan again and build every task (HANDOFF-0115)"
+    )
     crew_actions = crew_parser.add_subparsers(dest="action", required=False)
     check_plan = crew_actions.add_parser("check-plan", help="the mechanical plan gate on a file")
     check_plan.add_argument("plan", help="the plan file")
