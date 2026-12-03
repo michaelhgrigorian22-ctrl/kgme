@@ -28,6 +28,7 @@ model runs; files under `logs/scratch/crew/<run>/`.
 """
 
 import dataclasses
+import functools
 import json
 import os
 import shlex
@@ -393,8 +394,17 @@ def run_scanner(
     return [ln.split()[0] for ln in done.stdout.splitlines() if ln.strip()] or ["scanner hit"]
 
 
+TRIAL_OUTPUT_CHARS = 4000
+
+
 def run_task_trial(
-    main: Path, task_sha: str, base_sha: str, acceptance: str | list[str], message: str
+    main: Path,
+    task_sha: str,
+    base_sha: str,
+    acceptance: str | list[str],
+    message: str,
+    gate: tuple[str, int] | None = None,
+    kept: Path | None = None,
 ) -> tuple[bool | None, bool | None, str, str]:
     """Effect: the task branch merged on the integration head in a temporary shared clone,
     `make check` and the acceptance checks (one, or every integrated task's at integration,
@@ -437,14 +447,23 @@ def run_task_trial(
             (where / "logs" / "scratch" / "vendor").symlink_to(vendor, target_is_directory=True)
         linked = "vendor linked; " if vendor is not None else ""
         env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-        check = subprocess.run(
-            ["make", "check"],
-            cwd=where,
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=CHECK_TIMEOUT,
-        )
+        tree = run_git(["rev-parse", "HEAD^{tree}"], where).stdout.strip()
+        if gate is not None and review.same_tree(tree, gate[0]):
+            check_green = True
+            check_line = f"tree {tree[:12]} green at gate {gate[1]}, make check not repeated"
+        else:
+            check = subprocess.run(
+                ["make", "check"],
+                cwd=where,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=CHECK_TIMEOUT,
+            )
+            check_green = check.returncode == 0
+            check_line = f"make check {'green' if check_green else 'red'}"
+            if not check_green:
+                check_line += write_trial_output(check.stdout + check.stderr, kept)
         accepted: bool | None = None
         commands = [acceptance] if isinstance(acceptance, str) else list(acceptance)
         for command in [c for c in commands if c]:
@@ -462,14 +481,30 @@ def run_task_trial(
                 green = False
             accepted = green if accepted is None else (accepted and green)
         run_git(["fetch", "--quiet", "--no-tags", str(where), f"HEAD:refs/crew/trial/{sha}"], main)
-        line = f"{linked}trial {sha[:12]}: make check {'green' if check.returncode == 0 else 'red'}"
-        return check.returncode == 0, accepted, sha, line
+        return check_green, accepted, sha, f"{linked}trial {sha[:12]}: {check_line}"
     finally:
         shutil.rmtree(where.parent, ignore_errors=True)
 
 
+def write_trial_output(output: str, kept: Path | None) -> str:
+    failing = review.failed_tests(output)
+    count = max(review.gate_failures(1, output), len(failing))
+    named = f": {', '.join(failing[:10])}" if failing else ""
+    line = f", {count} failing{named}"
+    if kept is not None:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text(output[-TRIAL_OUTPUT_CHARS:], encoding="utf-8")
+        line += f"; output in {kept}"
+    return line
+
+
 def run_merge_gate(
-    main: Path, settings: dict, task: Task, record: dict, scratch: Path
+    main: Path,
+    settings: dict,
+    task: Task,
+    record: dict,
+    scratch: Path,
+    places: review_io.Places | None = None,
 ) -> tuple[list[str], str, list[str]]:
     """Effect: the gate before a task branch merges (§5): the diff, its paths and contents,
     the scanner, the trial; returns (refusals, the merge commit sha when green, changed)."""
@@ -496,14 +531,24 @@ def run_merge_gate(
         return [f"{r} (scanner: {ran})" if "scanner" in r else r for r in refusals], "", changed
     branch = workspace.integration_branch(task.handoff)
     message = f"crew: merge {task.name} into {branch} ({task.handoff})"
-    check_ok, accepted, sha, line = run_task_trial(main, head, base, task.acceptance, message)
+    gate = None
+    if places is not None:
+        gate = review.green_gate(
+            review_io.read_handoff_events(unit(task.handoff, task.name), places.dirs)
+        )
+    kept = scratch / f"trial-{task.name}.txt"
+    check_ok, accepted, sha, line = run_task_trial(
+        main, head, base, task.acceptance, message, gate, kept
+    )
     refusals = crew.merge_gate(
         changed, task.outputs, human, patterns, contents, links, hits, check_ok, accepted, tier1
     )
-    if check_ok is None:
+    if check_ok is None or check_ok is False:
         refusals.append(line)
     if not refusals:
         changed = [*changed, f"(scanner: {ran})"]  # named on the integrated note and the screen
+        if "make check not repeated" in line:
+            changed.insert(0, f"({line})")
     return refusals, sha if not refusals else "", changed
 
 
@@ -610,7 +655,7 @@ def run_codex_cycle(
     if not patch.strip():
         return "done", ""  # nothing staged: the loop closes it as ended, no PASS
     code, output = review_io.run_make_check(ws)
-    gate = review_run.write_gate(name, code, output, places, "pair")
+    gate = review_run.write_gate(name, code, output, places, "pair", review_io.take_gate_tree(ws))
     if code != 0:
         if gate == 3:
             return "halted", "the gate halted: the failing count has not fallen"
@@ -765,7 +810,7 @@ def run_crew(
     done, stopped = set(), set()
     builders = []
     run_task = run_task or run_task_in_loop
-    merge_gate = merge_gate or run_merge_gate
+    merge_gate = merge_gate or functools.partial(run_merge_gate, places=places)
     while True:
         ready = crew.ready_tasks(tasks, done, stopped)[: int(crew_settings["parallel"])]
         if not ready:
@@ -848,6 +893,8 @@ def run_crew(
             done.add(task.name)
             row["status"] = f"integrated {sha[:12]}"
             state["tasks"].append(row)
+            trial = [c for c in changed if "make check not repeated" in c]
+            changed = [c for c in changed if c not in trial]
             ledger.append(
                 _event(
                     handoff,
@@ -860,6 +907,18 @@ def run_crew(
                 ),
                 places.dirs,
             )
+            for line in trial:
+                ledger.append(
+                    _event(
+                        handoff,
+                        run,
+                        "note",
+                        f"task:{task.name}:trial",
+                        intent,
+                        f"{line.strip('()')}; crew {handoff} task {task.name}",
+                    ),
+                    places.dirs,
+                )
     if not done:
         state["status"] = "nothing integrated"
         print(crew.screen(handoff, state))
@@ -892,7 +951,8 @@ def run_crew(
     code = 1
     if check_ok:
         int_unit = f"{handoff}:integration"
-        review_run.write_gate(int_unit, 0, "", places, "pair")
+        tree = run_git(["rev-parse", f"{head}^{{tree}}"], main).stdout.strip()
+        review_run.write_gate(int_unit, 0, "", places, "pair", tree)
         code = run_integration_review(main, head, int_unit, integration_reviewer, patch, places)
     if code == 0:
         state["status"], state["sha"] = "awaiting approval", head
