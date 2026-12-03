@@ -91,7 +91,9 @@ class Facts:
     """What the effects read, so the policy reads nothing: the root, the homes `~` may mean
     (the real one first), every path text resolved (glob matches included), every Delete and
     Move entry with its final component kept, the brain and its trusted `kgme`, the pinned
-    programs (every name of `PINNED`), the clean env. Every path is canonical."""
+    programs (every name of `PINNED`), the clean env, and the session's base and live
+    directory when the plugin sent them (HANDOFF-0079 §2.1; None when unknown, and no verdict
+    reads them yet). Every path is canonical."""
 
     root: Path
     homes: tuple[str, ...]
@@ -101,6 +103,8 @@ class Facts:
     brain: Path
     programs: Mapping[str, str]
     env: Mapping[str, str]
+    base: str | None = None
+    live_cwd: str | None = None
 
 
 def block(reason: str) -> Verdict:
