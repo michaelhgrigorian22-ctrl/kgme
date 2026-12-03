@@ -65,12 +65,18 @@ def env_of(home: Path, **more: str) -> dict:
 
 
 def verdict(home: Path, tool: str, args: dict, process: Path | None = None,
-            env: dict | None = None) -> Verdict:  # fmt: skip
-    """Effect: the fence's verdict on one call, Hermes started in `process` (outside by default)."""
+            env: dict | None = None, base: Path | str | None = None,
+            live_cwd: Path | str | None = None) -> Verdict:  # fmt: skip
+    """Effect: the fence's verdict on one call, Hermes started in `process` (outside by default);
+    `base` and `live_cwd`, the two keys only the plugin sends (HANDOFF-0079 §1), are left out
+    of the payload when None, as the shell hook leaves them out."""
     where = str(process or home / "elsewhere")
-    payload = json.dumps({"hook_event_name": "pre_tool_call", "tool_name": tool,
-                          "tool_input": args, "cwd": where})  # fmt: skip
-    return fence.run_decide(payload, home / "KGME", env or env_of(home), home)
+    payload = {"hook_event_name": "pre_tool_call", "tool_name": tool, "tool_input": args,
+               "cwd": where}  # fmt: skip
+    for key, value in (("base", base), ("live_cwd", live_cwd)):
+        if value is not None:
+            payload[key] = str(value)
+    return fence.run_decide(json.dumps(payload), home / "KGME", env or env_of(home), home)
 
 
 def run(home: Path, command: str, workdir: Path | str | None = None, process: Path | None = None,
