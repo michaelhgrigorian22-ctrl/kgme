@@ -340,11 +340,10 @@ def write_halt(
 
 
 def write_gate(
-    handoff: str, code: int, output: str, places: Places, arbiter: str, tree: str | None = None
+    handoff: str, code: int, output: str, places: Places, arbiter: str, tree: str = ""
 ) -> int:
     """Effect: one `gate:` note with the gate's failing count; on measure (c), the halt.
     Returns the exit code `kgme review` gives a red gate: 3 on a halt, else 2."""
-    tree = review_io.take_gate_tree(places.tree) if tree is None else tree
     history = review_io.read_handoff_events(handoff, places.dirs)
     failing = review.gate_failures(code, output)
     gates = sum(1 for e in history if (e["key"] or "").startswith("gate:"))
