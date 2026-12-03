@@ -11,8 +11,10 @@ Side effects: `read_*` open files or run read-only commands; `write_*` create or
 import hashlib
 import os
 import re
+import shutil
 import string
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -119,10 +121,42 @@ def gate_env(environ: dict[str, str]) -> dict[str, str]:
 def run_make_check(root: Path) -> tuple[int, str]:
     """The gate, in `root` (the tree under review), in a clean environment. A red gate is
     not reviewed."""
+    before = run_tree_snapshot(root)
     done = subprocess.run(
         ["make", "check"], capture_output=True, text=True, cwd=root, env=gate_env(dict(os.environ))
     )
+    after = run_tree_snapshot(root) if before else ""
+    GATE_TREES[str(root.resolve())] = before if before and before == after else ""
     return done.returncode, done.stdout[-2000:] + done.stderr[-2000:]
+
+
+GATE_TREES: dict[str, str] = {}
+
+
+def take_gate_tree(root: Path) -> str:
+    return GATE_TREES.pop(str(root.resolve()), "")
+
+
+def run_tree_snapshot(root: Path) -> str:
+    def run_git(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, text=True, env=env, timeout=300
+        )
+
+    try:
+        real = run_git("rev-parse", "--path-format=absolute", "--git-path", "index").stdout
+        real = real.strip()
+        with tempfile.TemporaryDirectory(prefix="kgme-tree-") as folder:
+            index = Path(folder) / "index"
+            if real and Path(real).is_file():
+                shutil.copyfile(real, index)
+            env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+            if run_git("add", "-A", "--", ".", env=env).returncode != 0:
+                return ""
+            written = run_git("write-tree", env=env)
+            return written.stdout.strip() if written.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 CLAUDE_REVIEWER_TURNS = 40

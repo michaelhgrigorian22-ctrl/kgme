@@ -364,8 +364,11 @@ def run_workspace(args, main: Path, settings: dict) -> int:
         if args.action == "release":
             print(run_release(settings, main, args.name))
             return 0
+        from kgme import crew_resume
+
+        record = read_record(settings, main, args.name)
         run_remove(settings, main, args.name)
-        print(f"{args.name}: removed")
+        print(crew_resume.removed_line(args.name, record))
         return 0
     except (ValueError, subprocess.CalledProcessError, OSError) as error:
         print(f"kgme workspace {args.action}: {error}", file=sys.stderr)

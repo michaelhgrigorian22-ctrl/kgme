@@ -1,0 +1,98 @@
+---
+id: AUDIT-0273
+type: report
+status: final
+handoff: HANDOFF-0117
+author: claude-code
+source: inferred
+sources: ["HANDOFF-0117", "ADR-033", "Makefile", "kgme/merge.py", "kgme/merge_rules.py", "tests/test_check_leaves_design.py"]
+tier: 2
+created: 2026-12-02T21:02:00-08:00
+period: 2026-12-02
+---
+
+# HANDOFF-0117: the design suites leave `make check` and the design track closes
+
+## What was built
+1. **Items 1 and 2, the `Makefile`, are Michou's commit `5bbba0a`, not this builder's.** The write fence cannot hold a top-level file without an extension, so the `Makefile` was changed on `main` by hand before the crew started. The `check` target's pytest line gained `--ignore-glob="tests/test_design_*.py"`; the new `check-design` target runs `tests/test_design_precision.py`, `tests/test_design_sprites.py`, `tests/test_design_contrast.py` and `tests/test_design_station.py`, and nothing else. This builder did not edit the `Makefile`.
+2. **`kgme merge design` refuses on a closed track** (item 3).
+   - `kgme/merge_rules.py`: `read_closed(settings, track)` returns the value of `[tracks.<track>] closed`, or `""` when it is absent or empty.
+   - `kgme/merge.py`: `run_merge` reads it first, before it touches the environment, the main checkout, the ledger or git. When it is set, it prints one line on stderr, `kgme merge: the design track is closed (ADR-033); nothing merges`, and returns 2. A dry run refuses the same way. When it is unset, nothing after that point changes.
+   - The key is read from the parsed settings. `kgme.toml` does not have it yet: adding `closed = "ADR-033"` under `[tracks.design]` is Michou's part, and this builder did not edit `kgme.toml`.
+3. **Nothing was deleted or moved** (item 5).
+
+## The test file's name
+The handoff names `tests/test_design_gate.py`. The file is `tests/test_check_leaves_design.py` instead, because the new `--ignore-glob="tests/test_design_*.py"` leaves out every file whose name starts with `test_design_`, and a test with the handoff's name would itself be left out of the gate it checks.
+
+## Tests, red first
+`tests/test_check_leaves_design.py`, five tests:
+
+| test | before the build | after |
+|---|---|---|
+| `test_check_leaves_the_design_suites_out` | green (the `Makefile` was already on `main`, as expected) | green |
+| `test_check_design_runs_the_four_suites_and_nothing_else` | green (same reason) | green |
+| `test_read_closed` | red: `AttributeError`, no `read_closed` | green |
+| `test_merge_refuses_a_closed_track` (blocking) | red: the merge went on to the main checkout | green: exit 2 twice (real and dry run), stdout empty, one line on stderr naming the closed track and `ADR-033`, and no call to the main checkout, `read_heads` or `run_trial` |
+| `test_merge_path_unchanged_without_closed` | green | green: with no `closed` key the run reaches `read_heads` and returns 0, "nothing to do" |
+
+The existing merge suites, run in the sandbox: `tests/test_merge_vendor.py` 11 passed; `tests/test_merge.py` 35 passed and 1 failed, `test_c3_f12_the_design_worktree_runs_the_main_checkouts_merge`, whose post-commit hook builds a new virtual environment in a fixture clone and could not (`Failed to spawn: kgme`; the sandbox denies the network). Its fixture `kgme.toml` has no `closed` key, so the refusal does not reach it. The review's gate, run outside the sandbox, is the measure.
+
+## Measure (item 4)
+What the builder's sandbox allows, and what it does not:
+- **Not measured: `make check` before.** The before figure needs the four design suites, and this run does not start them. The handoff's own figure is about 12 minutes, with the station suite at 416.80 s.
+- **Not measured: `make check` after, as the gate runs it.** `make` is outside this builder's allow list, and the sandbox denies binding a local port and the outbound network.
+- **Measured: the gate's pytest line after**, `pytest -q tests -m "not agents" --ignore-glob="tests/test_design_*.py" --durations=30`, run once inside the sandbox: **5 min 47 s wall** (347.01 s in pytest), 891 passed, 87 failed, 40 errors, 51 deselected. The errors are the server tests (`PermissionError` on `bind`); the failures include tests that need the network or a fresh virtual environment. This figure is not the gate's time: failed tests end early, and one test ran until its 120 s deadline instead.
+- The slowest 30 from that run (seconds, call phase):
+
+| s | test |
+|---|---|
+| 120.69 | `tests/test_merge.py::test_c3_f12_the_design_worktree_runs_the_main_checkouts_merge` (ran to its deadline; red in the sandbox) |
+| 21.38 | `tests/test_sync_guards.py::test_a_commit_arriving_during_a_push_is_pushed_by_its_own_hook` |
+| 20.99 | `tests/test_sync.py::test_commit_with_the_hook_enabled_reaches_origin_by_itself` |
+| 3.87 | `tests/test_atlas_slice.py::test_c1_f5_the_whole_text_fits_the_budget` |
+| 3.24 | `tests/test_paths_worktree.py::test_the_hook_in_a_worktree_writes_the_main_checkouts_ledger` |
+| 3.17 | `tests/test_coherence.py::test_the_whole_tree_is_coherent_in_a_fresh_clone` |
+| 2.99 | `tests/test_atlas_slice.py::test_c4_f10_from_a_subdirectory_the_base_is_the_containing_checkout` |
+| 2.77 | `tests/test_sync_guards.py::test_stalled_push_is_killed_with_its_helpers_and_is_one_transient_outcome` |
+| 2.64 | `tests/test_sync_guards.py::test_a_wait_that_runs_out_is_one_transient_note_and_nothing_else` |
+| 2.63 | `tests/test_atlas_slice.py::test_a_worktree_on_another_branch_gets_its_own_trees_slice` |
+| 2.62 | `tests/test_merge.py::test_c7_f19_a_dry_run_and_a_new_design_head_leave_the_kept_trial_alone` |
+| 2.29 | `tests/test_merge.py::test_c1_f4_a_second_trigger_waits_for_the_holder_instead_of_vanishing` |
+| 2.14 | `tests/test_atlas_slice.py::test_a_handoff_slice_names_its_files_tests_and_importers` |
+| 2.09 | `tests/test_merge.py::test_c5_f16_a_failure_while_landing_leaves_a_consistent_checkout_and_the_next_run_lands` |
+| 2.09 | `tests/test_paths_worktree.py::test_the_guard_in_a_worktree_reads_the_outputs_list_the_launcher_wrote` |
+| 2.05 | `tests/test_crew_integration_diff.py::test_a_trunk_commit_during_the_run_is_not_in_the_integration_diff` |
+| 1.93 | `tests/test_atlas_slice.py::test_c2_f3_a_test_importing_a_test_is_kept_at_both_ends` |
+| 1.93 | `tests/test_atlas_slice.py::test_a_slice_is_deterministic` |
+| 1.93 | `tests/test_atlas_slice.py::test_c2_f2_equivalent_spellings_of_an_excluded_path_never_appear` |
+| 1.91 | `tests/test_atlas_slice.py::test_a_slice_names_nothing_under_memory_or_logs` |
+| 1.78 | `tests/test_crew_integration_diff.py::test_with_no_trunk_movement_the_integration_diff_is_the_two_dot_diff` |
+| 1.76 | `tests/test_sync_guards.py::test_a_sync_arriving_during_a_push_waits_then_commits_and_pushes` |
+| 1.74 | `tests/test_sync.py::test_c1_f3_the_atlas_is_regenerated_after_every_commit_on_any_branch` |
+| 1.69 | `tests/test_merge.py::test_c1_f4_a_main_commit_during_the_trial_is_retried_and_lands` |
+| 1.66 | `tests/test_merge.py::test_a_staged_file_makes_the_merge_wait_and_the_next_trigger_lands_it` |
+| 1.65 | `tests/test_roles_run.py::test_run_writes_intent_and_outcome_events_carrying_the_role_id` |
+| 1.55 | `tests/test_sync_guards.py::test_a_waiting_run_does_not_repeat_the_push_the_holder_just_attempted` |
+| 1.52 | `tests/test_merge.py::test_c6_f16_a_ref_lock_inside_the_landing_is_blocking_named_and_latched` |
+| 1.50 | `tests/test_merge.py::test_c4_f13_a_main_commit_after_the_quiet_check_never_lands_untested` |
+| 1.50 | `tests/test_merge.py::test_c1_f3_the_merge_is_pushed_without_another_commit` |
+
+The tests that are red in the sandbox (the server suite, the network tests) are missing from this table or shown too short, so the order is a lower bound. One `make check` before and one after from Michou's terminal give the real figures.
+
+## Acceptance, pending
+None of these is claimed here.
+1. `make check` from Michou's terminal is green, and its time goes in this report: **pending, Michou**.
+2. `make check` started from the conductor's session is green: **pending, the conductor**.
+3. `make check-design` runs the four suites: **pending, Michou** (the target is his commit `5bbba0a`; `test_check_design_runs_the_four_suites_and_nothing_else` checks that it names them, not that they run).
+4. `kgme merge design` refuses with the one line: **pending, Michou**, after he adds `closed = "ADR-033"` under `[tracks.design]` in `kgme.toml`. Until then the real command takes the old path; the refusal is tested with a fixture config.
+
+## Michou's part, unchanged
+`kgme.toml` `closed = "ADR-033"`; the line at the top of `docs/readers/cockpit-design.md`; archiving `CDH-0019` and `CDH-0034`.
+
+## Decisions (ADR-023)
+
+| decision | stakes | edge | score | asked |
+|---|---|---|---|---|
+| The test file is `tests/test_check_leaves_design.py`, not the handoff's name | 1 | 0.1 | 0.1 | no; dispatched that way |
+| The refusal comes before the main checkout is resolved, so a closed track touches nothing, dry run included | 1 | 0.1 | 0.1 | no |
+| An empty `closed` value counts as unset | 1 | 0.1 | 0.1 | no |

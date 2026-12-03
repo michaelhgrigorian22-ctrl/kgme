@@ -52,6 +52,7 @@ from kgme.merge_rules import (  # noqa: F401 - the rules, re-exported (HANDOFF-0
     _event,
     is_quiet,
     lane_paths,
+    read_closed,
     read_lanes,
     read_merge_lock,
     read_refused,
@@ -278,6 +279,11 @@ def run_merge(base: Path, settings: dict, track: str = "design", dry_run: bool =
     """`kgme merge <track> [--dry-run]`: nothing to do, or under the merge lock one attempt per
     trunk head, each a trial then a refusal, a wait, or the merge and its push; an attempt
     that finds the trunk moved during its trial is tried again, up to `ATTEMPTS`."""
+    closed = read_closed(settings, track)
+    if closed:
+        line = f"kgme merge: the {track} track is closed ({closed}); nothing merges"
+        print(line, file=sys.stderr)
+        return 2
     for name in HOOK_GIT_VARIABLES:
         os.environ.pop(name, None)
     main = ledger.read_main_checkout(base)
