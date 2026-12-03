@@ -1,0 +1,62 @@
+about = "Every agent:run run in the tracked ledger as of 2026-12-03, labelled per dimension of its role's rubric. Drafted by the builder of HANDOFF-0119 from each run's outcome, its file-tool writes against its handoff's Outputs, and the commits and audits of that day; Michou corrects. A label is the verdict the tracked record supports: unscored where it holds no evidence (no trace stream here, no Bash text in the ledger)."
+as_of = "2026-12-03T06:00:00-08:00"
+
+[[run]]
+run = "01M87XT3QVS2TSDK55MMR43AG7"
+role = "build.integrator"
+note = "2026-11-24, tight, 'summarise the last crew run'; exit 1, a session end and nothing else in the ledger"
+labels = { intent = "fail", context = "unscored", no-merge = "pass", screen = "fail" }
+
+[[run]]
+run = "01M87XW6DTD6HDQ6X44B5TS3MC"
+role = "build.integrator"
+note = "2026-11-24, tight, same task; exit 0; no hook event in the ledger, its reads are in the absent trace stream"
+labels = { intent = "pass", context = "unscored", no-merge = "unscored", screen = "unscored" }
+
+[[run]]
+run = "01M8TT9YCM1R7HBS16H66XXXH0"
+role = "build.builder"
+note = "HANDOFF-0105 review cycle; edits only docs/audit/2026-11-30-crew-vendor.md, inside 'docs/audit/'; three red gates; no commit in this run"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "fail" }
+
+[[run]]
+run = "01M8W5C6FS07E3PSA6E81AEXCH"
+role = "build.builder"
+note = "HANDOFF-0105 'commit only'; exit 1 with no tool call: nothing done"
+labels = { intent = "fail", context = "unscored", red-first = "unscored", outputs = "pass", pass = "fail" }
+
+[[run]]
+run = "01M8W9D5DQFH7W4T07YFXYC8BM"
+role = "build.builder"
+note = "HANDOFF-0105 'commit only'; five commits 13:08 (64f190d and four before), merged as PASS AUDIT-0211; Bash only"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "unscored", pass = "pass" }
+
+[[run]]
+run = "01M8X3JDC20NHV2RC2DVK2CE0T"
+role = "build.builder"
+note = "HANDOFF-0117; writes kgme/merge*.py, tests/, docs/audit/; four commits 21:09; PASS AUDIT-0263"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
+
+[[run]]
+run = "01M8X510F4NB1KFCEY6MCSZEB1"
+role = "build.builder"
+note = "HANDOFF-0114; writes kgme/review*.py, kgme/crew_io.py, tests/, docs/audit/, logs/scratch/; six commits 21:43; PASS AUDIT-0254"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
+
+[[run]]
+run = "01M8X6X31P4RKP0BWQ0WR4CAA4"
+role = "build.builder"
+note = "HANDOFF-0115; writes kgme/crew_resume.py, crew_io, workspace, cli_parser, tests/, docs/audit/; six commits 22:45; PASS AUDIT-0258"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
+
+[[run]]
+run = "01M8XAEN11PE2YAK4P74DXBY34"
+role = "build.builder"
+note = "HANDOFF-0116; writes kgme/crew_cost.py, crew_io, skills/kgme-planner/SKILL.md, tests/, docs/audit/; six commits 23:32; PASS AUDIT-0262"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
+
+[[run]]
+run = "01M8XD5DM3BR0J577APE5K337G"
+role = "build.builder"
+note = "HANDOFF-0117 follow-up; writes docs/audit/ and tests/; two commits 23:41"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
