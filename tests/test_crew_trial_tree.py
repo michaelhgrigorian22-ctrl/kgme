@@ -37,9 +37,9 @@ def write_toy(tmp_path: Path, tag: str, makefile: str):
 
 
 def run_gate(places, ws: Path, name: str) -> int:
-    code, output = review_io.run_make_check(ws)
+    code, output, tree = review_io.run_make_check(ws)
     in_ws = dataclasses.replace(places, workspace=ws)
-    review_run.write_gate(name, code, output, in_ws, "pair")
+    review_run.write_gate(name, code, output, in_ws, "pair", tree)
     return code
 
 
@@ -187,6 +187,41 @@ def test_a_crew_records_the_skip_and_its_integration_gate_runs_make_check(
     assert trial[0].startswith("vendor linked; trial ")
     assert "green at gate 1, make check not repeated; " in trial[0]
     assert read_checks(tmp_path) == 2
+
+
+@pytest.mark.blocking
+def test_two_gates_in_one_process_each_write_their_own_tree(tmp_path: Path) -> None:
+    main, _, places, ws, task, record = write_toy(tmp_path, "T8", ran_check(tmp_path))
+    other = tmp_path / "ws2"
+    branch = f"crew/{task.handoff}/u"
+    run_git_in(main, "worktree", "add", "-q", "-b", branch, str(other), record["base"])
+    trees = {}
+    for where, name, text in ((ws, "t", "x = 1\n"), (other, "u", "x = 2\n")):
+        (where / OUTPUT).write_text(text)
+        run_git_in(where, "add", "--", OUTPUT)
+        trees[name] = run_git_in(where, "write-tree")
+    gated = {name: review_io.run_make_check(where) for where, name in ((ws, "t"), (other, "u"))}
+    for where, name in ((ws, "t"), (other, "u")):
+        code, output, tree = gated[name]
+        assert tree == trees[name]
+        in_ws = dataclasses.replace(places, workspace=where)
+        review_run.write_gate(f"{task.handoff}:{name}", code, output, in_ws, "pair", tree)
+    assert trees["t"] != trees["u"]
+    for name in ("t", "u"):
+        notes = read_gate_notes(places, dataclasses.replace(task, name=name))
+        assert len(notes) == 1
+        assert f"tree={trees[name][:32]} " in f"{notes[0]} "
+
+
+@pytest.mark.blocking
+def test_review_io_holds_no_module_level_mutable_mapping() -> None:
+    held = {
+        name: type(value).__name__
+        for name, value in vars(review_io).items()
+        if isinstance(value, (dict, list, set, bytearray)) and not name.startswith("__")
+    }
+    assert held == {}
+    assert not hasattr(review_io, "take_gate_tree")
 
 
 def test_a_red_trial_keeps_its_output_and_names_the_failing_test(tmp_path: Path) -> None:
