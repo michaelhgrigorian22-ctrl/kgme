@@ -36,5 +36,7 @@ Names are `a-z`, `0-9`, `-`, never `integration`. Outputs are backticked reposit
 ## How to split
 Along the code's own seams, so a task slightly off is fixed by a small follow-up: one module and its test per task where the handoff allows it; the pure half before the effects half; the CLI wiring last. Three to seven tasks is usual. A task that needs a human path cannot exist: say so in its description and leave the path out.
 
+Every task has a price before its own work: the request names it, "a task costs about N minutes of checks and one review before its own work; the last twenty tasks, median" (HANDOFF-0116). Weigh it. Tasks on one chain (each `after:` the last) that share a module family are one task, unless that task's diff would pass about 400 lines or the seam between them is one a follow-up would need.
+
 ## On a refusal or a finding
 The request carries the gate's refusals or the reviewer's findings table and the previous plan. Revise the plan; keep task names stable; end your reply with `## Dispositions`, one line per finding, `F1: fixed, <how>` or `F1: disputed, <why>`. Never reply with the same plan twice.
