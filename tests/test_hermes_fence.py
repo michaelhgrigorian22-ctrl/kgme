@@ -90,7 +90,7 @@ def test_f1_outside_with_the_directory_known_everything_passes_unchanged(home: P
 
 
 @pytest.mark.blocking
-def test_f1_execute_code_is_refused_everywhere(home: Path) -> None:
+def test_f1_execute_code_is_refused_when_the_base_is_inside_or_unknown(home: Path) -> None:
     assert not verdict(home, "execute_code", {"code": "print(1)"}).allow
 
 
