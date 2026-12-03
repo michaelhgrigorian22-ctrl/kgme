@@ -351,12 +351,36 @@ def run_agent(args: argparse.Namespace) -> int:
         return roles_io.run_show(base, settings, args.id)
     if args.action == "new":
         return roles_io.run_new(base, settings, args.department, args.role)
+    if args.action in ("score", "gap"):
+        return run_oversight(args, base, settings)
     from kgme import roles_run
 
     return roles_run.run_agent(
         base, settings, args.id, args.task,
         headless=args.print, handoff=args.handoff, dry_run=args.dry_run,
     )  # fmt: skip
+
+
+def run_oversight(args: argparse.Namespace, base: Path, settings: dict) -> int:
+    from kgme import agent_score_io, ledger, paths
+
+    root = Path(args.root).resolve() if args.root else None
+    dirs = None
+    if root is not None:
+        dirs = ledger.Dirs(
+            ledger=paths.ledger_dir(settings, root),
+            trace=paths.trace_dir(settings, root),
+            read_only_tools=tuple(settings["hooks"]["read_only_tools"]),
+        )
+    if args.action == "gap":
+        return agent_score_io.run_gap(base, settings, args.id, dirs)
+    auditor = None if args.no_auditor else agent_score_io.run_auditor_session(base, settings)
+    if args.eval:
+        return agent_score_io.run_eval(base, settings, Path(args.eval), dirs, root, auditor)
+    if not args.run or root is not None:
+        print("kgme agent score: name one run, or --eval with a file", file=sys.stderr)
+        return 2
+    return agent_score_io.run_score(base, settings, args.run, None, auditor)
 
 
 def run_workspace(args: argparse.Namespace) -> int:
