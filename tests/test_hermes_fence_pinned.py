@@ -4,7 +4,8 @@ Purpose: the programs the fence runs, and the `PATH` its rewritten commands run 
 from `~/.hermes/hooks/kgme-fence.paths`, which install.sh writes once; never from Hermes's
 inherited `PATH`. The child `PATH` is the pinned programs' folders, then
 `/usr/bin:/bin:/usr/sbin:/sbin`; a relative or empty entry is never used; a missing,
-unreadable or malformed paths file refuses every call (fail closed).
+unreadable or malformed paths file, or one pinning a non-executable program, refuses every
+KGME call naming the file, and every other call is judged as usual (HANDOFF-0079 §2.5).
 Inputs: a fixture home from `tests/fencetools.py`.
 Outputs: pytest assertions.
 Side effects: files under `tmp_path`; the module runs as a subprocess.
@@ -18,7 +19,16 @@ import sys
 from pathlib import Path
 
 import pytest
-from fencetools import PATHS_FILE, PINNED, env_of, inside, make_home, outside, write_pinned
+from fencetools import (
+    PATHS_FILE,
+    PINNED,
+    env_of,
+    inside,
+    make_home,
+    outside,
+    verdict,
+    write_pinned,
+)
 
 SYSTEM = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
@@ -113,27 +123,51 @@ def broken(home: Path) -> list[str]:
     ]
 
 
+def assert_only_kgme_calls_refused(home: Path, label: object = None) -> None:
+    """Effect: with the paths file broken (HANDOFF-0079 §2.5), a KGME call is refused naming
+    the file, and calls the inside rules do not judge (a terminal call outside, a code tool in
+    the outside regime) are allowed."""
+    for v in (inside(home, "git status"), inside(home, "kgme lint")):
+        assert not v.allow and "kgme-fence.paths" in v.reason, (label, v.reason)
+    away = home / "elsewhere"
+    allowed = (
+        outside(home, "ls"),
+        verdict(home, "execute_code", {"code": "print(1)"}, base=away, live_cwd=away),
+        verdict(home, "terminal", {"command": "ls"}, base=away, live_cwd=away),
+    )
+    for v in allowed:
+        assert v.allow, (label, v.reason)
+
+
 @pytest.mark.blocking
 @pytest.mark.parametrize("case", range(11))
-def test_f10_a_malformed_paths_file_fails_closed(home: Path, case: int) -> None:
+def test_f10_a_malformed_paths_file_refuses_only_kgme_calls(home: Path, case: int) -> None:
     write_pinned(home, broken(home)[case])
-    for v in (inside(home, "git status"), outside(home, "ls")):
-        assert not v.allow and "kgme-fence.paths" in v.reason, (case, v.reason)
+    assert_only_kgme_calls_refused(home, case)
 
 
 @pytest.mark.blocking
-def test_f10_a_missing_or_unreadable_paths_file_fails_closed(home: Path) -> None:
+def test_f10_a_missing_or_unreadable_paths_file_refuses_only_kgme_calls(home: Path) -> None:
     pinned = home / PATHS_FILE
     pinned.chmod(0)
     try:
         if os.access(pinned, os.R_OK):
             pytest.skip("running as a user who reads a mode-0 file")
-        assert not inside(home, "git status").allow
+        assert_only_kgme_calls_refused(home, "unreadable")
     finally:
         pinned.chmod(0o644)
     pinned.unlink()
-    for v in (inside(home, "git status"), outside(home, "ls"), inside(home, "kgme lint")):
-        assert not v.allow and "kgme-fence.paths" in v.reason, v.reason
+    assert_only_kgme_calls_refused(home, "missing")
+
+
+@pytest.mark.blocking
+@pytest.mark.parametrize("mode", [0o644, 0o000])
+def test_f10_a_non_executable_pin_refuses_only_kgme_calls(home: Path, mode: int) -> None:
+    (home / "bin/codex").chmod(mode)
+    try:
+        assert_only_kgme_calls_refused(home, oct(mode))
+    finally:
+        (home / "bin/codex").chmod(0o755)
 
 
 @pytest.mark.blocking
