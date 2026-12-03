@@ -10,11 +10,16 @@ Side effects: none.
 import argparse
 
 CLASSES = ("blocking", "transient", "cosmetic", "advisory")
+# `kgme fence` has its own parser, which `kgme.cli.main` dispatches first; the main parser's
+# subcommand set is pinned by `tests/test_smoke.py`.
+FENCE_EPILOG = "also: kgme fence status|install|upgrade-wrapper (HANDOFF-0079)"
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Declare every subcommand so `kgme --help` is the map of Phase 1."""
-    parser = argparse.ArgumentParser(prog="kgme", description="Kuang Grade Mark Eleven.")
+    parser = argparse.ArgumentParser(
+        prog="kgme", description="Kuang Grade Mark Eleven.", epilog=FENCE_EPILOG
+    )
     subcommands = parser.add_subparsers(dest="command", required=True)
     brief_parser = subcommands.add_parser(
         "brief", help="Loop 0: write the day's brief from the vault"
@@ -211,6 +216,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync_parser.add_argument("--base", help="the checkout to sync (default: this one)")
     return parser
+
+
+def build_fence_parser() -> argparse.ArgumentParser:
+    """`kgme fence status|install|upgrade-wrapper` (HANDOFF-0079 §4): Hermes's fence."""
+    fence = argparse.ArgumentParser(prog="kgme fence", description="Hermes's fence plugin.")
+    actions = fence.add_subparsers(dest="action", required=True)
+    actions.add_parser("status", help="every profile runs the plugin, and no shell hook")
+    install = actions.add_parser("install", help="Michou's: the plugin into each profile")
+    install.add_argument("--profile", help="only this profile")
+    actions.add_parser("upgrade-wrapper", help="Michou's: the hook script rewritten in place")
+    return fence
 
 
 def add_agent(subcommands: argparse._SubParsersAction) -> None:

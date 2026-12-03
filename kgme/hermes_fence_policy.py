@@ -7,11 +7,12 @@ accidental and casual writes by the conductor into KGME impossible and every dis
 attributable; it is not a security boundary against a deliberately adversarial shell, which
 only an OS-level sandbox gives. The rules:
 - inside, the terminal runs one simple command, no operator, redirection, substitution,
-  expansion or `cd`: the brain's own `kgme …` (never `approve`, `merge` or `skills install`,
-  Michou's own acts), or `git status|log|diff|show` bare, no options and no paths; it runs
-  rewritten, by the absolute path install.sh pinned in `~/.hermes/hooks/kgme-fence.paths`,
-  under a clean environment whose `PATH` is the pinned programs' folders then the system's,
-  never Hermes's inherited `PATH` (AUDIT-0178 F10), through Hermes's `modify` directive
+  expansion or `cd`: the brain's own `kgme …` (never `approve`, `merge`, `skills install`,
+  `fence install` or `fence upgrade-wrapper`, Michou's own acts), or
+  `git status|log|diff|show` bare, no options and no paths; it runs rewritten, by the
+  absolute path install.sh pinned in `~/.hermes/hooks/kgme-fence.paths`, under a clean
+  environment whose `PATH` is the pinned programs' folders then the system's, never
+  Hermes's inherited `PATH` (AUDIT-0178 F10), through Hermes's `modify` directive
   (`agent/shell_hooks.py:651-653`, merged at `hermes_cli/plugins.py:1162-1166`), because the
   terminal re-exports the session's variables (`tools/environments/base_session_env.py:198-242`);
 - a terminal call is inside when Hermes's process directory is, when it has no absolute
@@ -119,7 +120,9 @@ SYSTEM_PATH = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 KGME_REFUSED = {
     "approve": "`kgme approve` is Michou's approval, never the conductor's",
     "merge": "`kgme merge` lands on main, which is Michou's approval",
-    "skills": "`kgme skills install` is Michou's command",
+    "skills install": "`kgme skills install` is Michou's command",
+    "fence install": "`kgme fence install` is Michou's command (HANDOFF-0079 §4)",
+    "fence upgrade-wrapper": "`kgme fence upgrade-wrapper` is Michou's command (HANDOFF-0079)",
 }
 # What a rewritten command keeps of Hermes's own environment; HOME is the real home and PATH
 # is built from the pinned programs (`child_path`), never inherited.
@@ -595,10 +598,10 @@ def kgme_plan(argv: list[str], facts: Facts) -> tuple[list[str], dict] | str | N
     else:
         return None
     sub = next((a for a in rest if not a.startswith("-")), "")
-    if sub == "skills" and "install" not in rest:
-        return plan + rest, extra
-    if sub in KGME_REFUSED:
-        return KGME_REFUSED[sub]
+    for key, reason in KGME_REFUSED.items():
+        head, _, action = key.partition(" ")
+        if sub == head and (not action or action in rest):
+            return reason
     return plan + rest, extra
 
 

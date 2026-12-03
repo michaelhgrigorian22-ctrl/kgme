@@ -12,7 +12,10 @@ every note under the configured roots against the schema and exits 1 on a blocki
 drafts the day's note from the ledger, once. `loop` (HANDOFF-0043) runs a queue of adopted
 handoffs unattended, one fresh loose session each, in `kgme.loop`; `review arbitrate` sends one
 finding to the arbiter pair. `agent` (HANDOFF-0071) lists, shows, writes and runs the roles
-under `roles/`, and `lint` checks them.
+under `roles/`, and `lint` checks them. `fence` (HANDOFF-0079 §4), in
+`kgme.hermes_fence_install` and dispatched before the main parser, checks every Hermes profile
+runs the `kgme-fence` plugin (`status`), and is Michou's to install the plugin and upgrade the
+hook script (`install`, `upgrade-wrapper`).
 Inputs: argv.
 Outputs: exit code; one line per finding or event, a summary, or a review's escalation packet.
 Side effects: `ledger note`, `review`, `review rule`, and `review override` append to the real
@@ -20,7 +23,9 @@ ledger; `review` also runs `make check` and `codex exec`, writes the scratch pat
 and an audit file under `docs/audit/`; `sync` runs `git commit` on the ledger and `git push`,
 and appends its push events. `capture` writes one new note under `memory/notes/` or appends
 one line, and `daily` creates at most one note under `memory/daily/`, each with its ledger
-events. `lint`, `ledger read`, and `review --dry-run` only read.
+events. `fence upgrade-wrapper` rewrites `~/.hermes/hooks/kgme-fence`, and `fence install`
+writes each profile's `plugins/kgme-fence/` and runs `hermes … plugins enable`. `lint`,
+`ledger read`, `fence status`, and `review --dry-run` only read.
 """
 
 import argparse
@@ -35,6 +40,9 @@ NOT_BUILT: dict[str, str] = {}
 
 def main(argv: list[str] | None = None) -> int:
     """Dispatch. Returns the exit code; `sys.exit` happens only at the console-script edge."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["fence"]:
+        return run_fence(argv[1:])
     args = build_parser().parse_args(argv)
     if args.command == "lint":
         return run_lint(args)
@@ -371,6 +379,16 @@ def run_crew(args: argparse.Namespace) -> int:
         return 2
     main = ledger.read_main_checkout(paths.root())
     return crew_io.run_crew_command(args, main, config.read_config())
+
+
+def run_fence(argv: list[str]) -> int:
+    """`kgme fence status|install [--profile P]|upgrade-wrapper` (HANDOFF-0079 §4), in
+    `kgme.hermes_fence_install`; `install` and `upgrade-wrapper` are Michou's commands."""
+    from kgme import hermes_fence_install
+    from kgme.cli_parser import build_fence_parser
+
+    args = build_fence_parser().parse_args(argv)
+    return hermes_fence_install.run_fence(args.action, getattr(args, "profile", None))
 
 
 def run_skills(args: argparse.Namespace) -> int:
