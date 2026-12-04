@@ -44,9 +44,10 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from kgme import clean_fs, conductor, events, ledger, loop_outputs, paths
 from kgme.session_logic import (  # noqa: F401 - the launcher's pure half, re-exported
@@ -77,6 +78,9 @@ from kgme.session_read import (  # noqa: F401 - the launch's reads, re-exported 
     uv_env,
 )
 
+if TYPE_CHECKING:
+    from kgme.toolbox import Row
+
 BASH_TIMEOUTS = {"BASH_DEFAULT_TIMEOUT_MS": "1500000", "BASH_MAX_TIMEOUT_MS": "1800000"}
 
 
@@ -97,25 +101,33 @@ def read_route(
     settings: dict,
     model_key: str | None,
     red: str | None,
+    rows: "Iterable[Row]" = (),
 ) -> str:
     """Pure over the config: "cheap" for `work --model <key> --red <command>` where the key's
     provider has the data class `code`, else the level's own route; `ValueError` for any
     other use of a `code` model, or of `--model` and `--red` (HANDOFF-0053 §1: a `code`
     model is launched only through the cheap lane)."""
-    from kgme import cheap
+    from kgme import cheap, classes
 
-    provider = settings.get("models", {}).get("builder_provider", cheap.PROVIDER_DEFAULT)
-    builder_class = settings.get("providers", {}).get(provider)  # None before [providers]
+    models = settings.get("models", {})
+    provider = models.get("builder_provider", cheap.PROVIDER_DEFAULT)
+    builder = str(models.get("builder", ""))
+    builder_class = classes.read_class(settings, provider, builder, rows)  # None before [providers]
     if builder_class == cheap.CODE:
         raise ValueError("[models] builder is a code-class model; it runs only through --red")
+    if builder_class in (classes.NONE, classes.DIFF):
+        raise ValueError(
+            f"[models] builder is a {builder_class}-class model; a tree goes to tier2 only"
+        )
     if model_key is None:
         if red is not None:
             raise ValueError("--red is the cheap lane's: it needs --model <key>")
         return level
-    data_class = cheap.read_model(settings, model_key)[2]
+    data_class = cheap.read_model(settings, model_key, rows)[2]
     if data_class != cheap.CODE:
         raise ValueError(
-            f"--model {model_key} is not a code-class model; --model is the cheap lane's"
+            f"--model {model_key} is a {data_class}-class model, not code;"
+            " --model is the cheap lane's"
         )
     if level != "work" or handoff or extra:
         raise ValueError(
@@ -282,6 +294,15 @@ def write_note(record: dict, main: Path, settings: dict, run: str, dirs: ledger.
     return ledger.append(event, dirs)
 
 
+def read_rows(base: Path) -> "list[Row]":
+    from kgme import cheap
+
+    try:
+        return cheap.read_registry_rows(ledger.read_main_checkout(base))
+    except (RuntimeError, OSError):
+        return []
+
+
 def run_session(
     level: str,
     handoff: str | None,
@@ -299,7 +320,7 @@ def run_session(
     the argv, the settings, and any carried file, and records one note; nothing else is
     written."""
     try:
-        route = read_route(level, handoff, extra, settings, model_key, red)
+        route = read_route(level, handoff, extra, settings, model_key, red, read_rows(base))
     except ValueError as error:
         print(f"kgme session: {error}", file=sys.stderr)
         return 2
