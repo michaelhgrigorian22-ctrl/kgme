@@ -1,5 +1,5 @@
 about = "Every agent:run run in the tracked ledger as of 2026-12-03, labelled per dimension of its role's rubric. Drafted by the builder of HANDOFF-0119 from each run's outcome, its file-tool writes against its handoff's Outputs, and the commits and audits of that day; Michou corrects. A label is the verdict the tracked record supports: unscored where it holds no evidence (no trace stream here, no Bash text in the ledger)."
-as_of = "2026-12-03T06:00:00-08:00"
+as_of = "2026-12-03T02:20:47.864-08:00"
 
 [[run]]
 run = "01M87XT3QVS2TSDK55MMR43AG7"
