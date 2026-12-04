@@ -331,6 +331,16 @@ def test_the_eval_fixture_names_every_agent_run_in_the_tracked_ledger_up_to_its_
 
 
 @pytest.mark.blocking
+def test_the_eval_fixture_date_is_not_later_than_the_last_event_of_the_tracked_ledger() -> None:
+    root = Path(__file__).resolve().parent.parent
+    eval_file = root / "tests/fixtures/agent_score/eval.toml"
+    as_of = tomllib.loads(eval_file.read_text(encoding="utf-8"))["as_of"]
+    tracked = ledger.Dirs(root / "logs/ledger", root / "logs/no-trace", ())
+    last = max(datetime.fromisoformat(e["ts"]) for e in ledger.read(tracked, stream="ledger"))
+    assert datetime.fromisoformat(as_of) <= last
+
+
+@pytest.mark.blocking
 def test_the_eval_set_on_the_tracked_ledger_scores_no_failed_gate_as_pass(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
