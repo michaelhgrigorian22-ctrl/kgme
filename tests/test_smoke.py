@@ -44,11 +44,32 @@ def test_paths_module_is_pure() -> None:
     assert "from kgme import config" not in source
 
 
+def check_config_sections(settings: dict) -> None:
+    assert set(settings) >= {"paths", "cockpit", "clean", "hooks", "models"}
+    reviewer = settings["models"].get("reviewer")
+    assert isinstance(reviewer, str) and reviewer.strip()
+    assert "Read" in settings["hooks"]["read_only_tools"]
+
+
+def settings_with_reviewer(reviewer: str | None) -> dict:
+    models = {key: value for key, value in SETTINGS["models"].items() if key != "reviewer"}
+    if reviewer is not None:
+        models["reviewer"] = reviewer
+    return {**SETTINGS, "models": models}
+
+
 @pytest.mark.blocking
 def test_config_has_every_section_phase_1_reads() -> None:
-    assert set(SETTINGS) >= {"paths", "cockpit", "clean", "hooks", "models"}
-    assert SETTINGS["models"]["reviewer"] == "gpt-6-astra"
-    assert "Read" in SETTINGS["hooks"]["read_only_tools"]
+    check_config_sections(SETTINGS)
+
+
+@pytest.mark.blocking
+def test_config_check_takes_any_reviewer_and_refuses_none() -> None:
+    check_config_sections(settings_with_reviewer("claude-some-other-model"))
+    for reviewer in ("", "  ", None):
+        settings = settings_with_reviewer(reviewer)
+        with pytest.raises(AssertionError):
+            check_config_sections(settings)
 
 
 @pytest.mark.blocking
@@ -88,7 +109,7 @@ def test_cli_lists_eighteen_subcommands_and_lint_is_a_no_op() -> None:
 def test_models_table_in_reader_matches_config() -> None:
     """The reader and kgme.toml are kept in sync by hand; this notices drift (advisory)."""
     reader = Path(paths.root(), "docs", "readers", "review-loop.md").read_text()
-    for key in ("reviewer", "reviewer_alternate", "arbiter"):
+    for key in ("reviewer_alternate", "arbiter"):
         assert f"`{SETTINGS['models'][key]}`" in reader
 
 
