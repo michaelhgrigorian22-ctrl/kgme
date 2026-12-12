@@ -5,7 +5,9 @@ created: 2026-12-02T19:50:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-02T21:43:19-08:00
+report: docs/audit/2026-12-02-trial-skips-a-gated-tree.md
 depends_on: [HANDOFF-0113]
 ---
 

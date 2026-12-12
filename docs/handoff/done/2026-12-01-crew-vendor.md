@@ -5,7 +5,9 @@ created: 2026-12-01T00:10:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-02T11:57:52-08:00
+report: docs/audit/2026-11-30-crew-vendor.md
 depends_on: [HANDOFF-0104]
 ---
 
