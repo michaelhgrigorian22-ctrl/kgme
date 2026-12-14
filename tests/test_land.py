@@ -456,3 +456,156 @@ def test_a_handoff_whose_report_is_missing_stays_open(fx: Fixture, capsys) -> No
     assert (fx.main / HANDOFF_REL).exists()
     assert "status: open" in (fx.main / HANDOFF_REL).read_text()
     assert not (fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name).exists()
+
+
+INTEGRATION = f"crew/{HANDOFF}/integration"
+LOOP_BRANCH = "loop/handoff-0900"
+ANY_CONFIG = [{}, {"builder": REVIEWER}, {"builder": BUILDER}, {"builder": ""}]
+
+
+def git_raw(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True).stdout
+
+
+def started(fx: Fixture, unit: str, model: str) -> None:
+    summary = f"loop {unit} level=loose model={model} claude=1.0 codex=1.0"
+    event = events.make_event(
+        source="kgme", actor="kgme.loop", kind="intent", job=f"review:{unit}",
+        key=f"loop:{unit}:{events.new_ulid()}", summary=summary,
+    )  # fmt: skip
+    ledger.append(event, dirs(fx))
+
+
+def reviewed(fx: Fixture, unit: str, patch: str, reviewer: str = REVIEWER) -> str:
+    digest = review_io.sha256_text(patch)[:16]
+    fx.audits += 1
+    audit = f"AUDIT-{fx.audits:04d}"
+
+    def add(kind: str, key: str, summary: str, **more) -> str:
+        event = events.make_event(
+            source="kgme", actor="kgme.review", kind=kind, job=f"review:{unit}", key=key,
+            summary=summary, **more,
+        )  # fmt: skip
+        return ledger.append(event, dirs(fx))
+
+    add("note", f"gate:{unit}:{fx.audits}", review.gate_summary(unit, 0, 0, "a" * 32))
+    words = f"review:{unit} cycle {fx.audits} sha={digest} reviewer={reviewer} ruled=-"
+    intent = add("intent", f"review:{unit}:{digest}", words)
+    summary = review.summary_line(unit, fx.audits, "PASS", digest, [], audit)
+    add("outcome", f"review:{unit}:{digest}", summary, status="ok", ref=intent)
+    body = f"---\nid: {audit}\ncreated: 2026-12-14T11:0{fx.audits}:00-08:00\n---\n\nPASS\n"
+    write(fx.main, f"docs/audit/{audit}-review-{unit.lower().replace(':', '-')}.md", body)
+    return audit
+
+
+def integrate(fx: Fixture, models: dict[str, str]) -> str:
+    trial, tasks = fx.main.parent / "trial", fx.main.parent / "tasks"
+    git(fx.main, "worktree", "add", "--quiet", "-b", INTEGRATION, str(trial), "main")
+    git(fx.main, "worktree", "add", "--quiet", "--detach", str(tasks), "main")
+    for task, model in models.items():
+        branch = f"crew/{HANDOFF}/{task}"
+        git(tasks, "checkout", "--quiet", "-b", branch, "main")
+        write(tasks, f"kgme/{task}.py", f"NAME = '{task}'\n")
+        git(tasks, "add", "--", f"kgme/{task}.py")
+        git(tasks, "commit", "--quiet", "-m", f"crew: {task} ({HANDOFF})")
+        started(fx, f"{HANDOFF}:{task}", model)
+        git(trial, "merge", "--no-ff", "--quiet", "-m", f"crew: integrate {task}", branch)
+    git(fx.main, "worktree", "remove", "--force", str(tasks))
+    git(fx.main, "worktree", "remove", "--force", str(trial))
+    head = git(fx.main, "rev-parse", INTEGRATION)
+    base = git(fx.main, "merge-base", "main", head)
+    return git_raw(fx.main, "diff", "--no-renames", base, head)
+
+
+def loop_build(fx: Fixture, model: str | None) -> None:
+    tree = fx.main.parent / "loop"
+    git(fx.main, "worktree", "add", "--quiet", "-b", LOOP_BRANCH, str(tree), "main")
+    if model is not None:
+        started(fx, HANDOFF, model)
+    write(tree, "kgme/tool.py", "VALUE = 1\n")
+    git(tree, "add", "--", "kgme/tool.py")
+    reviewed(fx, HANDOFF, review_io.read_staged_patch(tree))
+    git(tree, "commit", "--quiet", "--only", "kgme/tool.py", "-m", f"loop: tool ({HANDOFF})")
+
+
+def land_on(fx: Fixture, capsys, branch: str) -> tuple[int, str]:
+    capsys.readouterr()
+    code = land_io.run_land(fx.main, fx.settings, HANDOFF, branch, "true")
+    captured = capsys.readouterr()
+    return code, captured.out + captured.err
+
+
+def is_on_main(fx: Fixture, sha: str) -> bool:
+    done = subprocess.run(["git", "merge-base", "--is-ancestor", sha, "main"], cwd=fx.main)
+    return done.returncode == 0
+
+
+@pytest.mark.parametrize("models", ANY_CONFIG)
+def test_an_integration_branch_lands_on_the_builders_recorded_at_start(
+    fx: Fixture, capsys, models: dict
+) -> None:
+    fx.settings["models"] = models
+    audit = reviewed(fx, f"{HANDOFF}:integration", integrate(fx, {"a": BUILDER, "b": BUILDER}))
+    head = git(fx.main, "rev-parse", INTEGRATION)
+    code, out = land_on(fx, capsys, "")
+    assert code == 0, out
+    assert is_on_main(fx, head)
+    done = fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name
+    assert f"report: docs/audit/{audit}-review-handoff-0900-integration.md" in done.read_text()
+
+
+@pytest.mark.parametrize("models", ANY_CONFIG)
+def test_an_integration_reviewed_by_one_of_its_builders_is_refused(
+    fx: Fixture, capsys, models: dict
+) -> None:
+    fx.settings["models"] = models
+    reviewed(fx, f"{HANDOFF}:integration", integrate(fx, {"a": BUILDER, "b": REVIEWER}))
+    before = state(fx)
+    code, out = land_on(fx, capsys, "")
+    assert code == 2, out
+    assert f"the reviewer {REVIEWER} is the builder {REVIEWER}" in out
+    assert state(fx) == before
+
+
+@pytest.mark.parametrize("models", ANY_CONFIG)
+def test_a_loop_handoff_with_no_task_lands_on_its_recorded_builder(
+    fx: Fixture, capsys, models: dict
+) -> None:
+    fx.settings["models"] = models
+    loop_build(fx, BUILDER)
+    code, out = land_on(fx, capsys, LOOP_BRANCH)
+    assert code == 0, out
+    assert (fx.main / "kgme" / "tool.py").read_text() == "VALUE = 1\n"
+    assert (fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name).exists()
+
+
+def test_an_integration_with_a_rename_lands(fx: Fixture, capsys) -> None:
+    write(fx.main, "kgme/old_name.py", "".join(f"LINE_{n} = {n}\n" for n in range(40)))
+    git(fx.main, "add", "--", "kgme/old_name.py")
+    git(fx.main, "commit", "--quiet", "-m", "seed a module")
+    trial = fx.main.parent / "trial"
+    git(fx.main, "worktree", "add", "--quiet", "-b", INTEGRATION, str(trial), "main")
+    git(trial, "mv", "kgme/old_name.py", "kgme/new_name.py")
+    git(trial, "commit", "--quiet", "-m", f"crew: rename ({HANDOFF})")
+    git(fx.main, "worktree", "remove", "--force", str(trial))
+    started(fx, f"{HANDOFF}:rename", BUILDER)
+    head = git(fx.main, "rev-parse", INTEGRATION)
+    base = git(fx.main, "merge-base", "main", head)
+    reviewed(fx, f"{HANDOFF}:integration", git_raw(fx.main, "diff", "--no-renames", base, head))
+    code, out = land_on(fx, capsys, "")
+    assert code == 0, out
+    assert is_on_main(fx, head)
+
+
+@pytest.mark.parametrize("model", [None, "?"])
+@pytest.mark.parametrize("models", ANY_CONFIG)
+def test_a_builder_not_recorded_at_start_stays_unknown_whatever_the_config(
+    fx: Fixture, capsys, models: dict, model: str | None
+) -> None:
+    fx.settings["models"] = models
+    loop_build(fx, model)
+    before = state(fx)
+    code, out = land_on(fx, capsys, LOOP_BRANCH)
+    assert code == 2, out
+    assert f"the builder model of {HANDOFF} is unknown" in out
+    assert state(fx) == before
