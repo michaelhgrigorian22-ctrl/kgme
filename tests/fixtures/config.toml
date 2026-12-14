@@ -1,0 +1,198 @@
+# KGME configuration. The one TOML file every module reads through kgme/config.py (ADR-015).
+# Paths are relative to the repository root unless absolute. No secrets here, ever (ADR-008).
+
+[paths]
+vault = "memory"
+ledger_dir = "logs/ledger"            # git-tracked, never deleted (ADR-012, ADR-019 §2)
+trace_dir = "logs/trace"              # untracked, read-only tool events (ADR-019 §2)
+ledger_test_dir = "logs/ledger-test"  # tests write here, never to the real streams
+trace_test_dir = "logs/trace-test"
+scratch_dir = "logs/scratch"
+payloads_dir = "logs/scratch/payloads"
+scratch_test_dir = "logs/scratch-test"  # hook tests write payloads and errors here, never to the live scratch
+audit_dir = "docs/audit"                # reports; kgme review writes AUDIT-NNNN-review-* here
+handoff_dir = "docs/handoff"            # adopted handoffs; kgme review finds a handoff by its id here
+review_prompt = "control/review/prompt.md"
+# Tier 1 is a separate repository elsewhere on disk (ADR-002). As of 2026-09-14 it does not
+# exist yet (Michou, HANDOFF-0025 review F2); when it does, its absolute path is added here,
+# path string only. The relative entry is the in-repo tripwire from .gitignore.
+tier1_paths = ["memory/private"]
+
+[lint]
+# `kgme lint` walks these roots and skips what docs/schema-v1.md §Scope exempts (HANDOFF-0031).
+roots = ["memory", "docs"]
+exempt = ["memory/templates", "memory/attachments", "docs/archive", "docs/charter.md", "docs/schema-v1.md"]
+skip_dirs = [".obsidian"]
+
+[coherence]
+# `kgme lint`'s coherence checks (HANDOFF-0049) are `advisory` before this day and `blocking`
+# from it: promotion by date, not by hand (Cowork's ruling on review cycle 1 F5).
+blocking_from = "2026-10-23"
+
+[brief]
+# `kgme brief` (HANDOFF-0034) reads every `due` instant in this zone: the day it falls on and
+# the time it shows (review cycle 1 F9). An IANA name, read with the standard `zoneinfo`.
+timezone = "America/Los_Angeles"
+
+[sync]
+# `kgme sync` (HANDOFF-0040) bounds every git command; a push that has not answered by then is
+# killed with its helpers and recorded as one `transient` outcome, so no trigger ever hangs.
+git_timeout_seconds = 60
+
+[cockpit]
+host = "127.0.0.1"
+port = 8642
+
+[clean.targets]
+# Named targets for `kgme clean` (HANDOFF-0033), the only places it may delete. An entry is a
+# root whose contents go (the root itself stays) or, with a `*`, a glob over the repository
+# whose matches go whole; `.git` and `.venv` are never entered by a glob. logs/ledger/ is
+# refused whatever is written here (ADR-012).
+briefs = ["memory/agent/brief"]
+agent = ["memory/agent"]
+scratch = ["logs/scratch"]
+trace = ["logs/trace"]
+caches = ["**/__pycache__", ".ruff_cache", ".pytest_cache"]
+venv = [".venv"]
+ledger-test = ["logs/ledger-test", "logs/trace-test"]
+# The copies `kgme capture` keeps beside a file it adds a line to (HANDOFF-0050); each goes only
+# when its bytes are still what its capture recorded (kgme/clean_kept.py).
+kept = ["memory/**/.*.capture-*"]
+# The atlas, the Obsidian lens `kgme atlas` writes (HANDOFF-0051): regenerated on every commit.
+atlas = ["atlas"]
+
+[hooks]
+# Resolved-path blocklist for the pre-tool guard (HANDOFF-0028). Patterns, never contents.
+blocklist = [
+    "~/.ssh",
+    "~/Library/Keychains",
+    "~/.claude/.credentials.json",
+    "~/.codex/auth.json",
+    "**/.env",
+    "**/.env.*",
+    "**/*.env",
+    "memory/private",
+]
+# Human-authored paths (ADR-004): file-writing tools (Write, Edit, MultiEdit, NotebookEdit) may not
+# name them; an approved diff is applied through Bash instead. A directory covers its subtree, a
+# glob covers one level. Guard rule 4 (HANDOFF-0032 follow-up, Michou 2026-09-23).
+human_paths = ["CLAUDE.md", "docs/*.md", "docs/adr", "docs/plans", "docs/readers", "docs/archive", "docs/handoff/*.md", "memory/notes", "memory/inbox", "memory/daily", "control", ".claude", "kgme.toml"]
+# Hook pairs for these tools go to logs/trace/; every other tool goes to logs/ledger/ (ADR-019 §2).
+read_only_tools = ["Read", "Grep", "Glob", "LS", "TodoRead"]
+# File tools (Read, Edit, Write, Glob, Grep, ...) may name paths outside the repository only under
+# these roots (HANDOFF-0028 rule 2). Bash is fenced by the blocklist and the settings deny list.
+allow_outside = [
+    "~/.claude/jobs",
+    "~/.claude/plans",
+    "~/.claude/projects",  # Claude Code's own per-project memory trees (lessons, MEMORY.md)
+    "/tmp",
+    "/private/tmp",
+    "/dev/null",
+]
+
+[canary]
+# The agent tier of the canary matrix (make canary-agents, HANDOFF-0032). Enforcement does not
+# depend on the model, so the cheapest capable model runs the Claude Code cells; the Codex cells
+# run [models].reviewer, the profile they certify. One cell is one model run, bounded in seconds.
+claude_model = "claude-haiku-4-5-20251001"
+claude_max_turns = 2
+cell_timeout = 150
+
+[models]
+# Review-loop identifiers. Human-readable copy: docs/readers/review-loop.md. Keep in sync by hand.
+reviewer = "gpt-6-astra"
+reviewer_alternate = "gpt-5.6-sol"
+arbiter = "claude-opus-5-5"
+# The arbiter pair (HANDOFF-0043 amendment 20): each disputed or two-cycle finding goes to both, in
+# parallel, each a fresh read-only `-p` run. The second is of another family than the reviewer
+# (`gpt-6-astra`) and the builder (`claude-opus-5-5`); both answered `-p` on 2026-10-26 (claude
+# 2.1.310, codex-cli 0.164.0), and `gpt-5.6-sol` was left out as the reviewer's own family.
+arbiters = ["claude-opus-5-5", "claude-fable-5-1"]
+# The model `kgme session` starts every level with (HANDOFF-0047, ADR-022 §1).
+builder = "claude-opus-5-5"
+# The cheap lane (HANDOFF-0053): a model whose provider has the data class `code` runs only as
+# `kgme session work --model cheap --red "<command>"`, in a code-only export. The tag is the one
+# `ollama list` shows (0.40.5, 2026-10-22).
+cheap = "deepseek-v4.1-flash:cloud"
+cheap_provider = "ollama-cloud"
+
+[atlas]
+# Other projects the atlas reads by structure only: folder names, README links, the KGME parts
+# the README names (HANDOFF-0051). A Tier 1 project is refused. Empty until Michou adds one.
+projects = []
+# The token budget of an atlas slice (HANDOFF-0056): `kgme atlas --slice` and `--around`, and
+# the slice a `loose` launch carries. Tokens are estimated as characters / 4.
+slice_budget = 3000
+
+[sessions]
+# The hard stops of a `loose` run (HANDOFF-0047, ADR-022 §2): headless, unattended, so it ends
+# itself at a turn count or an estimated spend, whichever comes first.
+max_turns = 150
+max_budget_usd = 15
+
+[crew]
+# `kgme crew` (HANDOFF-0048): KGME-owned worktrees, one per task, under this root, beside
+# brain/ and design/ (amendment 1); the cheap lane's exports share it and never a subfolder.
+root = "~/Projects/KGME/work"
+# Tasks built at once (amendment 4: start at 1; a clean run is the condition for raising it,
+# by Michou's edit of this key).
+parallel = 1
+# The plan gate's cap on independent tasks (§3): `parallel` serialises any plan at dispatch, so
+# the gate's cap is its own key, never below `parallel`; the amended acceptance test's toy has
+# two independent tasks at width 1.
+max_width = 3
+# The plan loop stops at this many planner cycles, red gates included, with nothing dispatched.
+max_plan_cycles = 6
+# The default builder harness and model of a task the plan leaves unnamed (answer 3: Codex
+# may take a task; it builds at loose only once its conformance cells are green).
+harness = "claude"
+model = "claude-opus-5-5"
+# The secret scanner the merge gate runs on a task's diff (§5): a pinned tool and its
+# arguments, the diff on stdin, a nonzero exit meaning hits; unset, the built-in rules of
+# kgme/crew.py run. gitleaks 8.30.1 is the proposed tool (docs/toolbox.md row pending).
+# scanner = "gitleaks stdin --no-banner --redact"
+
+[mods]
+# KGME's own Claude Code mods (HANDOFF-0059, ADR-024): the folders under mods/ each level
+# loads with --plugin-dir. loose and cheap load none, whatever is written here; emptying a
+# list turns that level's mods off.
+work = ["kgme-cockpit", "kgme-capture"]
+tight = ["kgme-cockpit"]
+loose = []
+cheap = []
+
+[mods.allows]
+# What each mod's handoff names: the events it hooks and the $ nouns it calls. make check
+# runs `claude plugin validate` on every folder under mods/ and blocks a listing with more.
+kgme-cockpit = ["session.start", "ui.render", "$.ui", "$.clock", "$.http", "$.state"]
+kgme-capture = ["session.start", "command.run", "$.command", "$.process"]
+
+[tracks.design]
+# The design track's lanes (HANDOFF-0055 §1): `kgme merge design` lands a design commit on main
+# by itself only when everything it changes is inside them and the trial's `make check` is
+# green. A folder ends in `/`; anything else is a glob on the whole path. HANDOFF-0042 reuses it.
+lanes = [
+  "docs/design/",
+  "docs/handoff/cockpit-design/",
+  "docs/audit/cockpit-design/",
+  "docs/readers/cockpit-design*.md",
+  "tests/test_design_*.py",
+]
+# The track's registration (HANDOFF-0042, schema v1.6): its handoffs and reports carry these id
+# prefixes, and below docs/handoff/ and docs/audit/ only the state folders and these may exist.
+handoff = "CDH"
+audit = "AUDIT-CDH"
+handoff_folder = "docs/handoff/cockpit-design/"
+audit_folder = "docs/audit/cockpit-design/"
+
+[providers]
+# Each provider's data class (HANDOFF-0053 §1): `tier2` may see Tier 2 data; `code` only code and
+# documents, never memory/, logs/, or a Tier 1 path; `tier1` (later, a local model) may see Tier 1.
+anthropic = "tier2"
+openai = "tier2"
+ollama-cloud = "code"
+# Nous Portal, Hermes Agent's own provider: no KGME content goes through it, and Hermes runs
+# KGME work on `anthropic` only (HANDOFF-0073, Michou's ruling of 2026-11-18).
+nous = "none"
+# Ollama's Anthropic-compatible server, on this machine; the launcher points ANTHROPIC_BASE_URL here.
+ollama_url = "http://localhost:11434"
