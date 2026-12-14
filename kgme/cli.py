@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["fence"]:
         return run_fence(argv[1:])
+    if argv[:1] == ["commit"]:
+        return run_commit(argv[1:])
     args = build_parser().parse_args(argv)
     if args.command == "lint":
         return run_lint(args)
@@ -440,6 +442,16 @@ def run_fence(argv: list[str]) -> int:
 
     args = build_fence_parser().parse_args(argv)
     return hermes_fence_install.run_fence(args.action, getattr(args, "profile", None))
+
+
+def run_commit(argv: list[str]) -> int:
+    from kgme import commit_io, config, paths
+    from kgme.cli_parser import build_commit_parser
+
+    args = build_commit_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    message = None if args.check else args.message
+    return commit_io.run_commit(base, config.read_config(), args.paths, message)
 
 
 def run_skills(args: argparse.Namespace) -> int:
