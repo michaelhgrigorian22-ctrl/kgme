@@ -4,7 +4,8 @@ Purpose: turn the hook's payload into a `Call`, a terminal command into shell wo
 patch into the paths it touches, each tagged with how Hermes resolves it. Facts from the
 installed Hermes, read at `~/.hermes/hermes-agent`:
 - the payload is `{hook_event_name, tool_name, tool_input, session_id, cwd, extra}`, `cwd`
-  being Hermes's *process* directory (`agent/shell_hooks.py:1-5`, `:87-106`);
+  being Hermes's *process* directory (`agent/shell_hooks.py:1-5`, `:87-106`); the plugin adds
+  two top-level keys, `base` and `live_cwd`, which the shell hook never carries (HANDOFF-0079);
 - `patch` applies the V4A grammar of `tools/patch_parser.py:51-57` (applied at
   `tools/file_operations.py:1687`); Delete and both ends of a Move act on the entry itself, a
   final symlink kept, while Update and Add write through it (`tools/file_tools.py:166-171`;
@@ -48,11 +49,20 @@ PATCH_OPS = ((PATCH_UPDATE, False), (PATCH_ADD, False), (PATCH_DELETE, True), (P
 
 @dataclass(frozen=True)
 class Call:
-    """One tool call: its name, its arguments, and Hermes's process directory."""
+    """One tool call: its name, its arguments, Hermes's process directory, and the two keys
+    only the plugin sends (HANDOFF-0079 §2.1): the session's base and the terminal's live
+    directory, each None when absent or not absolute."""
 
     name: str
     args: Mapping
     process_dir: str | None
+    base: str | None = None
+    live_cwd: str | None = None
+
+
+def absolute(value: object) -> str | None:
+    """Pure: `value` when it is an absolute path string, else None."""
+    return value if isinstance(value, str) and value.startswith("/") else None
 
 
 @dataclass(frozen=True)
@@ -77,15 +87,17 @@ class Word:
 
 
 def parse(payload: object) -> Call | None:
-    """Pure: the call in the hook's payload, or None when it has no shape the fence knows."""
+    """Pure: the call in the hook's payload, or None when it has no shape the fence knows.
+    `base` and `live_cwd` are read from the payload's top level only, never from the tool's
+    arguments, which the model writes."""
     if not isinstance(payload, Mapping):
         return None
     name = next((payload[k] for k in NAME_KEYS if isinstance(payload.get(k), str)), None)
     if not name:
         return None
     args = next((payload[k] for k in ARG_KEYS if isinstance(payload.get(k), Mapping)), {})
-    cwd = payload.get("cwd")
-    return Call(name, args, cwd if isinstance(cwd, str) and cwd.startswith("/") else None)
+    return Call(name, args, absolute(payload.get("cwd")), base=absolute(payload.get("base")),
+                live_cwd=absolute(payload.get("live_cwd")))  # fmt: skip
 
 
 def lex(command: str) -> list[Word] | str:

@@ -90,7 +90,7 @@ def test_f1_outside_with_the_directory_known_everything_passes_unchanged(home: P
 
 
 @pytest.mark.blocking
-def test_f1_execute_code_is_refused_everywhere(home: Path) -> None:
+def test_f1_execute_code_is_refused_when_the_base_is_inside_or_unknown(home: Path) -> None:
     assert not verdict(home, "execute_code", {"code": "print(1)"}).allow
 
 
@@ -217,7 +217,7 @@ def test_the_hook_exits_2_to_block_and_prints_hermes_modify_to_allow(home: Path)
 
 
 @pytest.mark.blocking
-def test_the_wrapper_fails_closed_without_its_interpreter(tmp_path: Path) -> None:
+def test_the_wrapper_fails_closed_without_its_interpreter_in_hook_mode(tmp_path: Path) -> None:
     hook = tmp_path / "kgme-fence"
     hook.write_text(fence.wrapper(str(tmp_path / "missing" / "python")))
     hook.chmod(0o755)
