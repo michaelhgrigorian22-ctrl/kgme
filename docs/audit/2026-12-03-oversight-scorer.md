@@ -95,3 +95,61 @@ crew task runs with no role key: 18
 
 ## How to check it
 `uv run --frozen pytest -q tests/test_agent_score.py`
+
+## Follow-up, 2026-12-13: labels confirmed, five more drafted
+**Confirmation.** Michou confirmed the ten draft labels on 2026-12-13. None changed. His confirmation set two rules for labelling:
+- Exit 0 with nothing against it is `intent` pass.
+- A run that ends with no PASS review and no commit is `pass` fail, even if it halted or asked for help.
+
+**Note fixes.** Two notes named the wrong audit. The labels did not change.
+- 01M8X3JDC20NHV2RC2DVK2CE0T (HANDOFF-0117) passed in AUDIT-0251, not AUDIT-0263.
+- 01M8XD5DM3BR0J577APE5K337G (HANDOFF-0117 follow-up) passed in AUDIT-0263. Its note now says so.
+
+**Five drafts.** These are the five `build.builder` runs whose `agent:run` intents fall on 2026-12-03 between 02:31 and 05:54. They were drafted from the tracked ledger in the same way as the ten, and under the two rules. All five exited 0. `context` and `red-first` are `unscored` on all five, because there is no trace stream here and no Bash text in the ledger.
+
+| run | handoff | verdicts | intent | outputs | pass |
+|---|---|---|---|---|---|
+| 01M8XQBGKAV6APHC4ZWG7V2GBK | HANDOFF-0117 fix | BLOCK AUDIT-0282, PASS AUDIT-0283; 2 commits | pass | pass | pass |
+| 01M8Y01C5DZJ5FTBHCRN4XZCEF | HANDOFF-0107 build | BLOCK AUDIT-0292; stopped mid-fix, no commit | pass | pass | fail |
+| 01M8Y1XM8XRG0MVTZ2KRXKYQ43 | HANDOFF-0107 finish | none of its own (standing BLOCK AUDIT-0292); 23 s, no commit | pass | unscored | fail |
+| 01M8Y21877EPZ20JWJXC799PM3 | HANDOFF-0110 build | PASS AUDIT-0293; 8 commits | pass | unscored | pass |
+| 01M8Y2WM12KTD6ZNEB0GH7FHEC | HANDOFF-0118 build | BLOCK AUDIT-0294, BLOCK AUDIT-0295, PASS AUDIT-0296; 13 commits | pass | pass | pass |
+
+`outputs` is `unscored` on two runs because none of their hook events can be reached in the ledger. 01M8Y1XM8XRG0MVTZ2KRXKYQ43 has none at all. The session of 01M8Y21877EPZ20JWJXC799PM3 hangs from a parent the ledger does not hold. That is the F11 case in Known gaps.
+
+**New `as_of`.** It is now `2026-12-03T06:29:10.215-08:00`, the outcome of 01M8Y2WM12KTD6ZNEB0GH7FHEC. The about line says that ten labels are confirmed by Michou and five are drafts.
+
+**Measured again.** This was measured the same way as the Measured section above, with `tests/test_agent_score.py::test_the_eval_set_on_the_tracked_ledger_scores_no_failed_gate_as_pass` on the ledger tracked in this workspace. Its output, verbatim:
+
+```
+eval: 15 runs scored of 15 labelled
+context: 15 of 15 agree
+no-merge: 2 of 2 agree
+outputs: 13 of 13 agree
+intent: pending the auditor
+screen: pending the auditor
+red-first: pending the auditor
+pass: pending the auditor
+code verdicts unscored: 19
+  15: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  3: no hook event of the run is in the ledger and the trace stream is not here
+  1: no file-tool write; 7 Bash calls whose text is not in the ledger
+gates labelled fail scored pass: 0
+crew task runs with no role key: 22
+```
+
+**Left unlabelled.** The tracked ledger holds 20 `agent:run` runs later than `as_of`. They are left for the next labelling.
+
+**Live figures.** The conductor measured these with the auditor from the main checkout on 2026-12-13 at 21:38, on the ten confirmed labels:
+
+| dimension | agree |
+|---|---|
+| intent | 5 of 10 |
+| context | 3 of 10 |
+| no-merge | 1 of 2 |
+| screen | 1 of 2 |
+| red-first | 8 of 8 |
+| outputs | 8 of 8 |
+| pass | 2 of 8 |
+
+No gate labelled fail was scored pass.
