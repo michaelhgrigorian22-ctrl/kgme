@@ -92,9 +92,9 @@ KGME is built to be understood: by Michou in four years, by a model that has nev
 - **Tier 3, public.**
 
 **Each provider route** carries a class in `kgme.toml [providers]`:
-- `tier2`: Anthropic, by Michou's Claude login; OpenAI by API key, for critical reviews.
-- `code`: Ollama cloud.
-- `diff`: Nous, which sees only the diff under review and its handoff (HANDOFF-0077).
+- `tier2`: Anthropic, by Michou's Claude login; OpenAI by API key, for critical reviews; the Nous models `kgme.toml` names, each served by its own lab, once Privacy Mode is on (ADR-031).
+- `code`: Ollama cloud, and the open-weight models `kgme.toml` names, on any host (ADR-036): code and documents, never `memory/` or `logs/` unless Michou opens them for a job.
+- `diff`: every other Nous model, which sees only the diff under review and its handoff.
 - `tier1`: local models only.
 
 A route sees nothing above its class.
