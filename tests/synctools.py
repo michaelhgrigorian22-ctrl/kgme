@@ -21,7 +21,7 @@ from kgme import cli, config, events, ledger, paths, sync_io
 
 ROOT = paths.root()
 SETTINGS = config.read_config()
-COPIED = ("kgme", "control", "kgme.toml", "pyproject.toml", "uv.lock", ".gitignore")
+COPIED = ("kgme", "control", "pyproject.toml", "uv.lock", ".gitignore")
 # `VIRTUAL_ENV` is scrubbed: pytest runs under `uv run`, and a child `uv run --project` with no
 # project under it falls back to the active environment, which is this repository's.
 ENV = {
@@ -70,6 +70,7 @@ def write_seed(tmp_path: Path) -> tuple[Path, Path]:
             shutil.copytree(source, repo / name, ignore=shutil.ignore_patterns("__pycache__"))
         else:
             shutil.copy2(source, repo / name)
+    shutil.copy2(config.config_path(), repo / "kgme.toml")
     ledger.append(ledger_event("seed"), sync_io.read_dirs(SETTINGS, repo))
     run_git(["init", "--quiet", "--initial-branch=main"], repo)
     run_git(["add", "--all"], repo)

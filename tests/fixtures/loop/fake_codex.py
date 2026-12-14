@@ -72,7 +72,7 @@ def main(argv: list[str]) -> int:
     if "-C" in argv and argv[-1:] == ["-"]:
         return build(argv)
     out = Path(argv[argv.index("-o") + 1])
-    match = re.search(r"(\S*review\.patch)", argv[-1])
+    match = re.search(r"(\S*review-\S*\.patch)", argv[-1])
     patch = Path(match[1]).read_text() if match and Path(match[1]).is_file() else ""
     lines = patch.splitlines()
     added = [ln for ln in lines if ln.startswith("+")]

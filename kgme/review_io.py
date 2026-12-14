@@ -78,6 +78,10 @@ def read_places(test_streams: bool, workspace: Path | None = None) -> Places:
     )
 
 
+def unit_file(scratch: Path, unit: str, suffix: str) -> Path:
+    return scratch / f"review-{unit.replace(':', '-').lower()}{suffix}"
+
+
 def read_staged_patch(root: Path) -> str:
     """`git diff --staged`, the diff the loop binds to."""
     done = subprocess.run(

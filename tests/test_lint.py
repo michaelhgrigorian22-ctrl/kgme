@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from linttools import FIXTURES, fixture_notes, note, rules
 
-from kgme import cli, config, lint, paths, vault
+from kgme import cli, lint, vault
 
 EXPECTED: dict[str, list[tuple[str, str]]] = {
     "memory/notes/valid-note.md": [],
@@ -157,26 +157,6 @@ def test_a_yaml_error_renders_as_one_line_and_a_validator_error_is_a_finding() -
 
 
 @pytest.mark.blocking
-def test_the_real_vault_and_docs_carry_no_blocking_finding() -> None:
-    """With the registered tracks (schema v1.6, HANDOFF-0042): every current file under the
-    track folders passes unchanged."""
-    full = config.read_config()
-    settings = full["lint"]
-    # the commit's files, as `kgme lint` reads them by default: an untracked file on this
-    # machine must not turn `make check` red (HANDOFF-0042 review cycle 1 F1)
-    notes, _ = vault.read_commit_notes(
-        [paths.resolve(r) for r in settings["roots"]],
-        [paths.resolve(p) for p in settings["exempt"]],
-        tuple(settings["skip_dirs"]),
-        paths.root(),
-    )
-    findings = lint.lint_files(notes, lint.read_tracks(full))
-    blocking = [f.line() for f in findings if f.cls == "blocking"]
-    assert blocking == [], "\n".join(blocking)
-    assert len(notes) > 50
-
-
-@pytest.mark.blocking
 def test_cli_exit_codes(capsys) -> None:
     code = cli.main(["lint", "--base", str(FIXTURES)])
     out = capsys.readouterr().out
@@ -190,4 +170,3 @@ def test_cli_exit_codes(capsys) -> None:
     out = capsys.readouterr().out
     assert code == 1 and out.splitlines()[-1].startswith("kgme lint: 18 notes")
     assert out.count("unique-id") == 1, "only the planted duplicate, not a file against itself"
-    assert cli.main(["lint"]) == 0

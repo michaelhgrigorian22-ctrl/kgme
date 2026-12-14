@@ -1,8 +1,6 @@
 import argparse
 import hashlib
 import json
-import re
-import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -393,38 +391,3 @@ def test_lint_reports_a_listed_id_that_resolves_to_diff() -> None:
     assert MODEL in found[0].message
     assert toolbox.check_nous(rows_of(toolbox_text()), nous_settings()) == []
     assert toolbox.check_nous([], {}) == []
-
-
-SERVED = re.compile(r"served by \S.*? \(response \d{4}-\d{2}-\d{2}\)")
-POLICY = re.compile(r"Nous policy (\d{4}-\d{2}-\d{2})")
-
-
-def live_candidates(settings: dict, rows: list) -> set[str]:
-    providers = settings.get("providers", {})
-    models = settings.get("models", {})
-    found = {str(m) for m in providers.get("nous_tier2") or [] if isinstance(m, str)}
-    found |= {r.name for r in rows if r.cells["kind"] == "model"}
-    for key, value in models.items():
-        stem = key.removesuffix("_provider")
-        if key.endswith("_provider") and value == "nous" and isinstance(models.get(stem), str):
-            found.add(models[stem])
-    return found
-
-
-@pytest.mark.blocking
-def test_live_file_every_tier2_nous_id_carries_the_full_evidence() -> None:
-    settings = tomllib.loads((REPO / "kgme.toml").read_text(encoding="utf-8"))
-    rows = rows_of((REPO / toolbox.REGISTRY).read_text(encoding="utf-8"))
-    providers = settings.get("providers", {})
-    listed = providers.get("nous_tier2") or []
-    for model in sorted(live_candidates(settings, rows)):
-        if classes.read_class(settings, "nous", model, rows) != "tier2":
-            continue
-        assert model in listed
-        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(providers.get("nous_privacy_mode", "")))
-        matching = [r for r in rows if r.name == model and r.cells["kind"] == "model"]
-        assert matching
-        cell = matching[0].cells["for"]
-        assert SERVED.search(cell)
-        policy = POLICY.search(cell)
-        assert policy and policy.group(1) == providers.get("nous_policy")

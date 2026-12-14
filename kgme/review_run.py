@@ -3,8 +3,9 @@
 Purpose: run one cycle of `docs/readers/review-loop.md` with the primitives in
 `kgme.review_io` and the logic in `kgme.review`, and leave every step in the ledger. Each gate
 is a `gate:` note with its failing count (HANDOFF-0043 amendment 16 c). The cycle's diff,
-dispositions and audit stay on disk (`review.patch`, `review.dispositions` under scratch, the
-audit the ledger names), so a builder whose context was compacted re-reads them (amendment 5).
+dispositions and audit stay on disk (`review-<unit>.patch`, `review-<unit>.dispositions` under
+scratch, the audit the ledger names), so a builder whose context was compacted re-reads them
+(amendment 5).
 A disputed finding, or one blocking two consecutive cycles, goes to the arbiter pair of
 `kgme.toml [models] arbiters` (amendment 20, `run_arbiters`): each a fresh read-only `-p` run on
 one brief, in parallel, each ruling its own `ruling:<id>@<arbiter>=<class>` note with the
@@ -87,8 +88,8 @@ def run_reviewer_attempts(
             prompt,
             model,
             places.tree,
-            places.scratch / "review-out.md",
-            places.scratch / "review-out.jsonl",
+            review_io.unit_file(places.scratch, handoff, "-out.md"),
+            review_io.unit_file(places.scratch, handoff, "-out.jsonl"),
         )
         parsed = review_parse.parse_review(text)
         if code == 0 and parsed.parseable:
@@ -169,12 +170,12 @@ def run_cycle(
     sha = review_io.sha256_text(patch_text)
     # the settled rulings known before the gate (from the CLI), else at the cycle's start
     known = rulings_seen if rulings_seen is not None else tuple(sorted(state.rulings))
-    patch_path = places.scratch / "review.patch"
+    patch_path = review_io.unit_file(places.scratch, handoff, ".patch")
     # from a workspace (HANDOFF-0048), the reviewer reads in that tree: the patch and its
     # hash are written there too, under its own scratch, so the prompt's paths hold
     shown_patch = patch_path
     if places.workspace is not None:
-        shown_patch = places.tree / "logs" / "scratch" / "review.patch"
+        shown_patch = review_io.unit_file(places.tree / "logs" / "scratch", handoff, ".patch")
     prior = ""
     if state.last_audit:
         prior = review_io.read_audit_table(places.audit_dir, state.last_audit)
@@ -199,11 +200,11 @@ def run_cycle(
         print(prompt)
         return 0
     review_io.write_text(patch_path, patch_text)
-    review_io.write_text(places.scratch / "review.sha", sha[:16] + "\n")
-    review_io.write_text(places.scratch / "review.dispositions", dispositions)
+    review_io.write_text(patch_path.with_suffix(".sha"), sha[:16] + "\n")
+    review_io.write_text(patch_path.with_suffix(".dispositions"), dispositions)
     if places.workspace is not None:
         review_io.write_text(shown_patch, patch_text)
-        review_io.write_text(shown_patch.with_name("review.sha"), sha[:16] + "\n")
+        review_io.write_text(shown_patch.with_suffix(".sha"), sha[:16] + "\n")
     parent = review_io.first_intent_id(history)
     key = f"review:{handoff}:{sha[:16]}"
     intent_id = ledger.append(
@@ -242,8 +243,8 @@ def run_cycle(
             review_io.render_prompt(RECLASSIFY, {"IDS": ids, "REVIEW": raw}),
             model,
             places.tree,
-            places.scratch / "review-retry.md",
-            places.scratch / "review-retry.jsonl",
+            review_io.unit_file(places.scratch, handoff, "-retry.md"),
+            review_io.unit_file(places.scratch, handoff, "-retry.jsonl"),
         )
         if code == 0:
             findings = review_parse.merge_reclassification(findings, review_parse.parse_rows(text))
@@ -265,7 +266,7 @@ def run_cycle(
     payload_ref, digest = review_io.write_payload(
         places.payloads,
         f"{audit_id}-stream.jsonl",
-        review_io.read_text(places.scratch / "review-out.jsonl"),
+        review_io.read_text(review_io.unit_file(places.scratch, handoff, "-out.jsonl")),
         places.root,
     )
     summary = review.summary_line(handoff, cycle, verdict_word, sha, findings, audit_id)

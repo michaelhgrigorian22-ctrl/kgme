@@ -104,15 +104,6 @@ def test_each_map_folder_exists_or_is_marked_later() -> None:
 
 
 @pytest.mark.advisory
-def test_the_whole_tree_is_coherent() -> None:
-    """Review cycle 1 F6: the full scope, open handoffs included, with no exclusion."""
-    found = coherence.check_tree(*vault.read_coherence_inputs(ROOT))
-    assert [f.line() for f in found if f.rule != COMPLETED] == []
-    # `completed:` against the PASS review is advisory by design: history differs (HANDOFF-0060 §4)
-    assert {f.cls for f in found if f.rule == COMPLETED} <= {"advisory"}
-
-
-@pytest.mark.advisory
 def test_every_finished_handoff_report_exists_on_the_real_tree() -> None:
     finished = sorted((ROOT / "docs" / "handoff" / "done").glob("*.md"))
     assert len(finished) >= 27

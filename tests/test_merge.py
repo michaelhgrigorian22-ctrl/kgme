@@ -81,7 +81,7 @@ def write_commit(repo: Path, branch: str, files: dict[str, str]) -> str:
 def read_wide_settings() -> str:
     """Pure over this repository's kgme.toml: the same settings with the design lanes widened
     to `control/` and `docs/` and the check made trivial, as a branch's own copy might be."""
-    text = (ROOT / "kgme.toml").read_text()
+    text = config.config_path().read_text()
     text = re.sub(r"(?ms)^\[tracks\.design\].*?(?=^\[|\Z)", "", text)
     return text + '\n[tracks.design]\nlanes = ["control/", "docs/"]\ncheck = ["true"]\n'
 
