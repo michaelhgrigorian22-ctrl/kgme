@@ -5,9 +5,9 @@ status: final
 handoff: HANDOFF-0125
 author: claude-code
 source: inferred
-sources: ["HANDOFF-0125", "tests/conftest.py", "tests/fixtures/config.toml", "tests/test_live_config.py", "tests/test_config_scan.py"]
+sources: ["HANDOFF-0125", "AUDIT-0351", "tests/conftest.py", "tests/fixtures/config.toml", "tests/test_live_config.py", "tests/test_config_scan.py", "kgme/review_run.py", "kgme/review_io.py", "tests/test_review_parallel.py"]
 tier: 2
-created: 2026-12-13T22:40:00-08:00
+created: 2026-12-13T23:45:53-08:00
 period: 2026-12-13
 ---
 
@@ -67,9 +67,55 @@ The handoff counted 40 calls in 36 files. One import-time read has been added si
 - Red in the sandbox only, for the reason the builder skill gives: `test_merge.py::test_c3_f12_the_design_worktree_runs_the_main_checkouts_merge` and `test_sync.py::test_commit_with_the_hook_enabled_reaches_origin_by_itself`. Both fail where the hook child sets up a fresh `uv` environment offline ("Failed to spawn: kgme").
 - The guard refuses `tests/policy/` files as Bash arguments, because their planted `.env` names are on the blocklist. Those files run at the review's `make check`.
 
+## Part B: two reviews at once (items 5 and 6)
+
+### What was built
+- **Scratch files named by unit (item 5).** `review_io.unit_file(scratch, unit, suffix)` names a cycle's scratch file `review-<unit>` plus its suffix. It replaces the unit's colon with `-` and lowercases it, so `HANDOFF-0125:build` becomes `review-handoff-0125-build`. `kgme/review_run.py` uses it for all seven names a cycle wrote:
+
+  | before | now |
+  |---|---|
+  | `review.patch`, `review.sha`, `review.dispositions` | `review-<unit>.patch`, `.sha`, `.dispositions` |
+  | `review-out.md`, `review-out.jsonl` (the stream the payload copies) | `review-<unit>-out.md`, `-out.jsonl` |
+  | `review-retry.md`, `review-retry.jsonl` (the reclassification) | `review-<unit>-retry.md`, `-retry.jsonl` |
+
+  The copies a workspace review writes under the workspace's own `logs/scratch/` carry the same names.
+- **Readers of the old names.** A search of `kgme/` and `skills/` finds no reader outside `kgme/review_run.py`. In `tests/`, `tests/test_review_run.py:97` and `tests/test_loop.py:659` now use the new name; the second is the F14 test, which overwrites the scratch patch. The toy reviewer `tests/fixtures/loop/fake_codex.py:75` found the patch in its prompt by `review\.patch` and now matches `review-\S*\.patch`. The first gate of this cycle was red on its 9 tests in `tests/test_loop.py`, `tests/test_crew_run.py` and `tests/test_loop_codex.py`. The other mentions of `review.patch` in `tests/` (`cleantools`, `test_clean`, `test_clean_evidence`, `test_coherence`) are sample paths given to `kgme clean` and the coherence check, not reads of a cycle's file.
+- **Nothing else is shared (item 6).** A cycle's other files were already per unit or per call: the evidence bundle (`evidence/<unit>/<intent id>/`), the audit id under the HANDOFF-0110 lock, the payloads named by audit id or ULID, the arbiter briefs (`arbiter/<unit>-<finding>-brief.md`) and replies (`arbiter-<model>-<ulid>.txt`), and the ledger's locked appends. The test below is the proof.
+
+### Human paths that name the old files (by the conductor's ruling, a diff for Michou after the merge)
+- `control/review/prompt.md:3`: `... its sha256 prefix is $SHA, also in logs/scratch/review.sha).` becomes `... its sha256 prefix is $SHA, also in the .sha file beside it).`
+- `docs/readers/review-loop.md:43`: `writes git diff --staged to logs/scratch/review.patch` becomes `writes git diff --staged to logs/scratch/review-<unit>.patch (the unit's colon replaced by -, lowercased)`.
+- `docs/readers/review-loop.md:71`: `logs/scratch/review.patch, logs/scratch/review.dispositions` becomes `logs/scratch/review-<unit>.patch, logs/scratch/review-<unit>.dispositions`.
+
+Until that diff lands, the prompt names a `review.sha` that a cycle no longer writes. The reviewer still gets the hash as `$SHA` in the same sentence.
+
+### Follow-ups of AUDIT-0351, by the conductor's ruling
+- **F8.** The three assertions that judged the real tree under the fixture now run in `tests/test_live_config.py` under the live settings. A `live_settings` fixture points `config_path` at his file for that test only. The moved assertions:
+  - `cli.main(["lint"]) == 0` from `tests/test_smoke.py:104` and `tests/test_lint.py:173`, now one test, `test_kgme_lint_passes_on_the_real_tree_under_the_live_file`;
+  - `test_the_whole_tree_is_coherent` from `tests/test_coherence.py:109`, moved whole with its docstring and comment.
+
+  The smoke test is renamed `test_cli_lists_eighteen_subcommands`.
+- **F9.** Read from `tests/test_config_scan.py`, the scan still passes these forms that reach his file:
+  - **The name built rather than written:** `"kgme" + ".toml"`, an f-string, `str(ROOT) + "/kgme.toml"`, or a name bound from a call (`Path("kgme.toml").name`).
+  - **The name held where the scan does not look:** a dict value, an attribute, a function parameter or default, or a target bound by `AnnAssign` (`NAME: str = "kgme.toml"`), a walrus or tuple unpacking. Only plain `Assign`, `for` and comprehension targets are followed.
+  - **A root the scan does not know:** `Path.cwd()`, `os.getcwd()`, `Path.home()`-relative paths, `git rev-parse --show-toplevel`, `ledger.read_main_checkout()`, a local helper that returns `paths.root()`, `str(ROOT)` or `os.fspath(ROOT)` given to `os.path.join`, or a module attribute (`import roottools; roottools.ROOT`). Relative imports (`from .x import ROOT`) are skipped too.
+  - **Walks and aliases:** `glob("*.toml")`, `rglob` or `iterdir` over the root; `from kgme.paths import resolve` and then `resolve("kgme.toml")`.
+  - **Undoing the swap:** `importlib.reload(kgme.config)`, which restores the real `config_path`.
+  - **Reads inside `kgme/`:** a library call given the root that reads the file itself. `vault.read_coherence_inputs(base)` reads `base / "kgme.toml"` through `read_regenerable`, which is why the coherence test moved (F8).
+  - **Child processes** in the real checkout, as listed under item 4 above.
+- **F10** is rejected: moved docstrings stay.
+
+### Checks run
+- **Red first.** `uv run --frozen pytest -q tests/test_review_parallel.py` was red with `unit_file` in place but the cycle not yet using it. Run together, unit `:two`'s audit carried unit `:one`'s finding (`Still open in HANDOFF-T6260W:one.`), because the shared `review-out.md` was overwritten.
+- **The test** (`tests/test_review_parallel.py`, blocking). A fake `codex` writes a reply naming the unit from its prompt, waits, then exits. Each of two units of one handoff runs one cycle alone in one set of places, then both start together on a barrier in a second set. Each unit's findings table, audit frontmatter (`sources`, `verdict`, `open_blocking`), stream payload, scratch patch and scratch hash must be equal in the two runs. Each set of places has its own ledger under `tmp_path`, so the test holds whatever his `kgme.toml` says.
+- **Green here:** `tests/test_review_parallel.py`, `tests/test_live_config.py`, `tests/test_smoke.py`, `tests/test_lint.py`, `tests/test_coherence.py`, `tests/test_config_scan.py`.
+- **Red in the sandbox only:** `tests/test_review_run.py` (7 tests) and `tests/test_loop.py` (21), each with `PermissionError` on the main checkout's `logs/ledger-test/`, which the sandbox does not let this workspace write. The review's `make check` runs them outside the sandbox.
+
 ## Pending
-- **Part B** (the scratch files named by unit, `tests/test_review_parallel.py`) is built next in this workspace, by the conductor's ruling.
-- **Acceptance 2** (a scratch clone with the reviewer id changed and `closed` set, then with one key deleted) and **acceptance 3** (two builders reviewing in the same minute) are not run yet. The unit tests above prove the same relations on in-memory copies.
+- **Acceptance 2** (a scratch clone with the reviewer id changed and `closed` set, then with one key deleted) is not run. `tests/test_live_config.py` proves the same relations on in-memory copies.
+- **Acceptance 3** (two builders in two workspaces reviewing in the same minute) is not run live. `tests/test_review_parallel.py` proves it on a fixture with a fake reviewer.
+- **The human-path diff** above (`control/review/prompt.md:3`, `docs/readers/review-loop.md:43,71`) is Michou's, after the merge.
+- **F9's forms** stay open. A test written in one of them reaches his file unnoticed: the scan catches the common forms, not every form. Closing them is a follow-up if he wants the scan stricter.
 
 ## Decisions (ADR-023 scores)
 | decision | stakes | edge | score | asked |
@@ -79,3 +125,6 @@ The handoff counted 40 calls in 36 files. One import-time read has been added si
 | The reader relation keeps today's keys (`reviewer_alternate`, `arbiter`), so a changed reviewer id passes | 2 | 0.3 | 0.6 | no; listed |
 | Four relations beyond the two the handoff names moved into the live module, in `tests/` files outside the first Outputs line (always inside the fence) | 2 | 0.2 | 0.4 | no |
 | `tests/synctools.py` seeds the fixture, not his file | 1 | 0.1 | 0.1 | no |
+| Part B: the unit in a scratch name is lowercased, its colon replaced by `-` (`review-handoff-0125-build.patch`), as the audit file names lowercase the handoff | 1 | 0.2 | 0.2 | no |
+| Part B: the workspace's own copies of the patch and hash carry the unit's name too, though a workspace holds one unit | 1 | 0.1 | 0.1 | no |
+| Part B: the scratch write in `tests/test_loop.py:659`, outside the Outputs, follows the new name, so the F14 test still overwrites the file a cycle writes | 1 | 0.1 | 0.1 | no |
