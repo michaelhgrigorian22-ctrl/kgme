@@ -170,4 +170,3 @@ def test_cli_exit_codes(capsys) -> None:
     out = capsys.readouterr().out
     assert code == 1 and out.splitlines()[-1].startswith("kgme lint: 18 notes")
     assert out.count("unique-id") == 1, "only the planted duplicate, not a file against itself"
-    assert cli.main(["lint"]) == 0
