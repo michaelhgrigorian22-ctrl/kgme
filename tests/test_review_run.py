@@ -94,7 +94,8 @@ def test_round_trip_writes_the_audit_and_binds_the_outcome(
     assert intent["key"] == f"review:{handoff}:{sha[:16]}" and sha[:16] in outcome["summary"]
     assert outcome["class"] == "blocking" and "blocking=F2,F3" in outcome["summary"]
     assert (ROOT / outcome["payload_ref"]).exists()
-    assert (places.scratch / "review.sha").read_text().strip() == sha[:16]
+    assert review_io.unit_file(places.scratch, handoff, ".sha").read_text().strip() == sha[:16]
+    assert not (places.scratch / "review.sha").exists()
 
 
 @pytest.mark.blocking
