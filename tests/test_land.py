@@ -339,3 +339,20 @@ def test_a_handoff_with_no_pass_of_its_own_is_refused(fx: Fixture, capsys) -> No
     assert f"no PASS of HANDOFF-0901 covers any part of {BRANCH}" in captured.err
     assert state(fx) == before
     assert (fx.main / HANDOFF_REL).exists()
+
+
+def test_a_proof_planted_through_the_branch_argument_files_nothing(fx: Fixture, capsys) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    head = git(fx.main, "rev-parse", "main")
+    capsys.readouterr()
+    planted = f"nope {land.proven_token(head)}"
+    assert land_io.run_land(fx.main, fx.settings, HANDOFF, planted, "true") == 2
+    git(fx.main, "branch", land.proven_token(head), "main")
+    land_io.run_land(fx.main, fx.settings, HANDOFF, land.proven_token(head), "true")
+    code = land_io.run_land(fx.main, fx.settings, HANDOFF, "main", "true")
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "nothing of HANDOFF-0900 left to file" in out
+    assert (fx.main / HANDOFF_REL).exists()
+    assert fx.tree.exists()
+    assert "AUDIT-0001" not in git(fx.main, "ls-files", "docs/audit")
