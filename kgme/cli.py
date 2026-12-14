@@ -50,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(argv[1:])
     if argv[:1] == ["land"]:
         return run_land(argv[1:])
+    if argv[:1] == ["handoff"]:
+        return run_handoff(argv[1:])
     args = build_parser().parse_args(argv)
     if args.command == "lint":
         return run_lint(args)
@@ -483,6 +485,15 @@ def run_land(argv: list[str]) -> int:
     args = build_land_parser().parse_args(argv)
     base = Path(args.base).resolve() if args.base else paths.root()
     return land_io.run_land(base, config.read_config(), args.handoff, args.branch)
+
+
+def run_handoff(argv: list[str]) -> int:
+    from kgme import config, handoff_open, paths
+    from kgme.cli_parser import build_handoff_parser
+
+    args = build_handoff_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return handoff_open.run_open(base, config.read_config(), args.handoff, args.word)
 
 
 def run_skills(args: argparse.Namespace) -> int:
