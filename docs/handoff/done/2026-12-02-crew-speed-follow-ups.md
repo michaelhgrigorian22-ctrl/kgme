@@ -5,7 +5,9 @@ created: 2026-12-02T23:55:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-03T06:28:44-08:00
+report: docs/audit/2026-12-03-crew-speed-follow-ups.md
 depends_on: [HANDOFF-0114, HANDOFF-0115, HANDOFF-0116]
 ---
 
