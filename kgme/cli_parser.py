@@ -256,6 +256,16 @@ def build_status_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def build_land_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kgme land", description="Land a reviewed, green, unprotected branch on main."
+    )
+    parser.add_argument("--handoff", required=True, help="the handoff whose branch lands")
+    parser.add_argument("--branch", default="", help="default: crew/<handoff>/integration")
+    parser.add_argument("--base", help="a checkout of the repository (default: this one)")
+    return parser
+
+
 def add_agent(subcommands: argparse._SubParsersAction) -> None:
     """`kgme agent list|show|new|run` (HANDOFF-0071): the role registry."""
     agent = subcommands.add_parser("agent", help="the role registry: list, show, new, run (0071)")
