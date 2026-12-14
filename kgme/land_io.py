@@ -8,8 +8,9 @@ from pathlib import Path
 
 from kgme import crew, events, land, ledger, merge, merge_rules, paths, workspace
 from kgme.review_io import gate_env, read_handoff_path
-from kgme.sync_git import run_git
+from kgme.sync_git import run_git, write_lock
 
+LOCK_WAIT = merge_rules.LOCK_POLL_WAIT
 JOB = "land"
 ACTOR = "kgme.land"
 CHECK = "make check"
@@ -149,7 +150,10 @@ def read_reason(error: Exception) -> str:
 
 
 def write_abort(main: Path) -> str:
-    done = run_git(["merge", "--abort"], main, check=False)
+    try:
+        done = run_git(["merge", "--abort"], main, check=False)
+    except GIT_ERRORS as error:
+        return f"`git merge --abort` failed, MERGE_HEAD may remain: {read_reason(error)}"
     if done.returncode == 0:
         return "the merge was aborted"
     return f"`git merge --abort` failed, MERGE_HEAD may remain: {done.stderr.strip()[:200]}"
@@ -157,7 +161,10 @@ def write_abort(main: Path) -> str:
 
 def write_merge(main: Path, handoff: str, branch: str, head: str, check: str) -> str:
     message = f"land: merge {branch} at {head[:12]} ({handoff})"
-    started = run_git(["merge", "--no-ff", "--no-commit", "--quiet", head], main, check=False)
+    try:
+        started = run_git(["merge", "--no-ff", "--no-commit", "--quiet", head], main, check=False)
+    except GIT_ERRORS as error:
+        return f"the merge did not finish: {read_reason(error)}; {write_abort(main)}"
     if started.returncode != 0:
         applied = (started.stderr or started.stdout).strip()[:200]
         return f"the merge did not apply: {applied}; {write_abort(main)}"
@@ -281,6 +288,45 @@ def run_land(base: Path, settings: dict, handoff: str, branch: str = "", check: 
     head = merge.read_sha(main, f"refs/heads/{branch}")
     if not head:
         return close(REFUSED, f"refused: no branch {branch}", "refused")
+
+    def noted(words: str) -> None:
+        ledger.append(make("note", run_id, handoff, words), dirs)
+
+    try:
+        lock = merge_rules.read_merge_lock(main)
+        held, _ = write_lock(lock, 0)
+        if held is None:
+            print(f"kgme land: waiting for the merge lock, up to {LOCK_WAIT}s", file=sys.stderr)
+            held, _ = write_lock(lock, LOCK_WAIT)
+    except GIT_ERRORS as error:
+        return close(FAILED, f"could not read: {read_reason(error)}", "error")
+    if held is None:
+        waited = f"refused: the merge lock was held past {LOCK_WAIT}s; run kgme land again"
+        return close(REFUSED, waited, "refused")
+    try:
+        code, words, status, covered = run_locked(
+            main, settings, handoff, branch, head, check, noted
+        )
+    finally:
+        os.close(held)
+    if code or not covered:
+        return close(code, words, status)
+    removed = write_workspaces(main, settings, branch, covered)
+    close(0, f"{words}; removed {len(removed)} workspace(s)", "ok")
+    if sync_io.run_sync(main, settings) != 0:
+        print("kgme land: kgme sync did not push; run it again", file=sys.stderr)
+    return 0
+
+
+def run_locked(
+    main: Path,
+    settings: dict,
+    handoff: str,
+    branch: str,
+    head: str,
+    check: str,
+    noted: Callable[[str], None],
+) -> tuple[int, str, str, list[land.Pass]]:
     token = land.proven_token(head)
     landed = f"{branch} at {head[:12]} on {land.TRUNK}"
     code, why = 0, ""
@@ -292,31 +338,28 @@ def run_land(base: Path, settings: dict, handoff: str, branch: str = "", check: 
         else:
             code, why, covered = read_refusal(main, settings, handoff, branch, head)
     except GIT_ERRORS as error:
-        return close(FAILED, f"could not read: {read_reason(error)}", "error")
+        return FAILED, f"could not read: {read_reason(error)}", "error", []
     if not already:
         if code == PROTECTED:
             print(land.approve_line(head))
             note = land.approve_note(branch, crew.integration_branch(handoff))
-            return close(PROTECTED, f"{token} waits for Michou: {why}{note}", "refused")
+            return PROTECTED, f"{token} waits for Michou: {why}{note}", "refused", []
         if code:
-            return close(code, f"refused: {why}", "refused")
+            return code, f"refused: {why}", "refused", []
         failed = write_merge(main, handoff, branch, head, check)
         if failed:
-            return close(FAILED, f"not landed: {failed}", "error")
+            return FAILED, f"not landed: {failed}", "error", []
+        noted(land.merged_note(head, branch))
         landed = f"landed {landed}"
     if not covered:
-        return close(0, f"{landed}; nothing of {handoff} left to file", "ok")
+        return 0, f"{landed}; nothing of {handoff} left to file", "ok", []
     try:
         filed = write_close(main, settings, handoff, covered)
     except GIT_ERRORS as error:
         again = "run kgme land again to finish"
         reason = read_reason(error)
-        return close(FAILED, f"{token} {landed}; filing failed: {reason}; {again}", "error")
-    removed = write_workspaces(main, settings, branch, covered)
-    close(0, f"{landed}; {filed}; removed {len(removed)} workspace(s)", "ok")
-    if sync_io.run_sync(main, settings) != 0:
-        print("kgme land: kgme sync did not push; run it again", file=sys.stderr)
-    return 0
+        return FAILED, f"{token} {landed}; filing failed: {reason}; {again}", "error", []
+    return 0, f"{landed}; {filed}", "ok", covered
 
 
 def read_finish(
