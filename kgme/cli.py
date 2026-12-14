@@ -31,6 +31,7 @@ writes each profile's `plugins/kgme-fence/` and runs `hermes … plugins enable`
 import argparse
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from kgme.cli_parser import build_parser  # noqa: F401 - the parser lives beside, unchanged
@@ -117,6 +118,7 @@ def run_lint(args: argparse.Namespace) -> int:
     skipped = 0
     try:
         tracks = lint.read_tracks(settings)
+        caps = lint.read_caps(settings)
         if args.all:
             notes = vault.read_notes(roots, exempt, skip_dirs, base)
         else:
@@ -124,7 +126,12 @@ def run_lint(args: argparse.Namespace) -> int:
     except (FileNotFoundError, ValueError) as error:
         print(f"kgme lint: {error}", file=sys.stderr)
         return 2
-    findings = lint.lint_files(notes, tracks)
+    findings = lint.lint_files(notes, tracks) + lint.check_caps(notes, caps)
+    if not args.root:
+        skills = vault.read_skills(base, index=not args.all)
+        created = vault.read_skill_created(base)
+        now = datetime.now(UTC)
+        findings += lint.check_caps(skills, caps, created, now)
     if not args.root and (base / "CLAUDE.md").is_file():
         from datetime import date
 
@@ -148,6 +155,8 @@ def run_lint(args: argparse.Namespace) -> int:
 
         findings += roles_io.read_findings(base, settings, index=not args.all)
     for finding in findings:
+        if args.quiet and finding.cls != "blocking":
+            continue
         if finding.cls != "cosmetic" or args.include_cosmetic:
             print(finding.line())
     tally = lint.counts(findings)
