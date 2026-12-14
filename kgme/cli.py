@@ -46,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_fence(argv[1:])
     if argv[:1] == ["commit"]:
         return run_commit(argv[1:])
+    if argv[:1] == ["status"]:
+        return run_status(argv[1:])
     args = build_parser().parse_args(argv)
     if args.command == "lint":
         return run_lint(args)
@@ -461,6 +463,15 @@ def run_commit(argv: list[str]) -> int:
     base = Path(args.base).resolve() if args.base else paths.root()
     message = None if args.check else args.message
     return commit_io.run_commit(base, config.read_config(), args.paths, message)
+
+
+def run_status(argv: list[str]) -> int:
+    from kgme import config, paths, status
+    from kgme.cli_parser import build_status_parser
+
+    args = build_status_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return status.run_status(base, config.read_config(), args.write)
 
 
 def run_skills(args: argparse.Namespace) -> int:
