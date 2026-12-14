@@ -656,7 +656,7 @@ def test_f14_the_arbiters_see_the_reviewed_attempts_own_bundle_or_nothing(tmp_pa
     seed(places, mine, "+mine # SEED\n", "F1 disputed: mine.")
     seed(places, other, "+theirs\n", "theirs")  # another handoff's later cycle
     seed(places, mine, "+mine # SEED\n", "a later attempt's words", ok=False)  # same diff, failed
-    review_io.write_text(places.scratch / "review.patch", "+overwritten\n")
+    review_io.write_text(review_io.unit_file(places.scratch, mine, ".patch"), "+overwritten\n")
     briefs: list[str] = []
 
     def run_one(model, brief, scratch):
