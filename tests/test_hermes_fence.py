@@ -244,3 +244,28 @@ def test_the_wrapper_fails_closed_without_its_interpreter_in_hook_mode(tmp_path:
     done = subprocess.run([str(hook)], input="{}", capture_output=True, text=True, check=False,
                           env={**os.environ, "HOME": str(tmp_path)})  # fmt: skip
     assert done.returncode == 2
+
+
+@pytest.mark.blocking
+@pytest.mark.parametrize("command", [
+    "kgme handoff open HANDOFF-0950 --word 'go on the toy, land it when green'",
+    "kgme handoff open HANDOFF-0950 --word 'approve and merge it'",
+    "kgme land --handoff HANDOFF-0950",
+    "kgme land --handoff HANDOFF-0950 --branch crew/HANDOFF-0950/integration",
+])  # fmt: skip
+def test_handoff_open_and_land_dispatch_to_the_brains_kgme(home: Path, command: str) -> None:
+    trusted = str(home / "KGME/brain/.venv/bin/kgme")
+    for v in (inside(home, command), run(home, command)):
+        assert v.allow, (command, v.reason)
+        words = shlex.split(v.args["command"])
+        assert words[words.index(trusted) + 1 :] == shlex.split(command)[1:], command
+
+
+@pytest.mark.blocking
+@pytest.mark.parametrize("command", [
+    "kgme approve --what code --sha 0123456789ab", "kgme merge design",
+    "kgme approve --what handoff HANDOFF-0950", "kgme --quiet merge design",
+])  # fmt: skip
+def test_approve_and_merge_stay_refused_beside_open_and_land(home: Path, command: str) -> None:
+    assert not inside(home, command).allow, command
+    assert not run(home, command).allow, command
