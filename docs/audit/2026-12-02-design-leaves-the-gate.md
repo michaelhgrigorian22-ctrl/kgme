@@ -96,3 +96,22 @@ None of these is claimed here.
 | The test file is `tests/test_check_leaves_design.py`, not the handoff's name | 1 | 0.1 | 0.1 | no; dispatched that way |
 | The refusal comes before the main checkout is resolved, so a closed track touches nothing, dry run included | 1 | 0.1 | 0.1 | no |
 | An empty `closed` value counts as unset | 1 | 0.1 | 0.1 | no |
+
+## Follow-up 2026-12-03
+
+**Defect.** `tests/test_merge.py` built `SETTINGS` from the real `kgme.toml`. Three command-line tests fed the real file to `kgme merge design`. The post-commit hook test did it through `config_path()`, because its fixture had no `kgme.toml`. `test_c3_f12_a_branch_kgme_toml_never_governs_a_merge_into_main` and `test_c3_f12_the_design_worktree_runs_the_main_checkouts_merge` copied it into the fixture's main checkout, which the CLI reads as the governing file. With `closed = "ADR-033"` under `[tracks.design]`, 31 of 36 tests fail with "the design track is closed".
+
+**Fix.** Tests only. `open_text` (pure) drops a `closed` line inside `[tracks.design]` and keeps the lanes. `closed_text` (pure) opens the text first and then adds `closed = "ADR-033"` once, so the key is never duplicated whether or not the input already carries it (review F1). `SETTINGS` is parsed from the open text. Each of the three fixtures now gets the open text through `write_open_config` (the hook test commits it on main before the hook is wired). Four new blocking tests (`test_f2026_12_03_*`) work from input that carries the closed key without editing `kgme.toml`:
+- `open_text` drops the key and keeps the lanes.
+- `closed_text` reads the key once from input that has it zero, one or two times.
+- The module settings are open and keep the real lanes.
+- The CLI refuses a fixture written from the closed text, naming ADR-033, then lands a design commit once the open text is written.
+
+`kgme.toml` and `tests/test_check_leaves_design.py` are untouched.
+
+**Summary lines** (`uv run --frozen pytest -q tests/test_merge.py`, in the builder's sandbox, with the real `kgme.toml` carrying no `closed` key, since the builder may not edit it):
+- red, before the helpers existed: `3 failed, 36 passed in 155.63s (0:02:35)`. The red tests were the two new tests that need the helpers and the sandbox failure below. `test_f2026_12_03_the_module_settings_are_open_with_the_real_lanes` was already green because the real file has no key.
+- red, F1's test before `closed_text` existed: `1 failed, 3 passed, 36 deselected` (`-k f2026`).
+- green: `1 failed, 39 passed in 159.28s (0:02:39)`.
+
+The "31 of 36" figure is the defect report's count with the key set. This report has no summary line of its own for that state, because the builder cannot write the key into `kgme.toml`. The new tests reproduce that state from text. The one failure left is `test_c3_f12_the_design_worktree_runs_the_main_checkouts_merge`, and the sandbox causes it. Its hook runs `uv run` in a fresh fixture project, which needs the network to build a venv ("Failed to spawn: `kgme`"). It fails the same way before and after the fix, and it runs at the review's `make check` outside the sandbox.
