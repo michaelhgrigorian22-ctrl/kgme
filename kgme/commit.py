@@ -1,0 +1,230 @@
+import json
+import re
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from kgme import crew
+
+ALLOWED_DIRS = ("docs/handoff/proposed/", "docs/adr/", "docs/readers/")
+ALLOWED_FILES = ("docs/STATUS.md",)
+ADR_DIR = "docs/adr/"
+HANDOFF_DIR = "docs/handoff/"
+LEDGER_DIR = "logs/ledger"
+BRANCH = "main"
+MESSAGE = re.compile(r"[a-z][a-z0-9-]*: \S[^\n\r]*")
+PASS = "PASS"
+BLOCK = "BLOCK"
+BREAKS = "\x0b\x0c\x1c\x1d\x1e\x85  "
+LONE_CR = re.compile(r"\r(?!\n)")
+
+
+@dataclass(frozen=True)
+class Entry:
+    path: str
+    in_head: bool
+    exists: bool
+    is_dir: bool
+    changed: bool
+    committed: dict
+    working: dict
+    sha256: str | None
+    respelled: str | None = None
+    breaks: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Facts:
+    entries: tuple[Entry, ...]
+    lint_code: int
+    lint_summary: str
+    diff: str
+    branch: str
+    operation: str
+    counts: tuple[int, int] | None
+    message: str | None
+
+
+def allowed(path: str) -> bool:
+    parts = path.split("/")
+    if path.startswith("/") or any(p in ("", ".", "..") for p in parts):
+        return False
+    if path in ALLOWED_FILES:
+        return True
+    return any(path.startswith(d) and len(path) > len(d) for d in ALLOWED_DIRS)
+
+
+def fold(path: str) -> str:
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def respelled(rel: str, names: Iterable[str]) -> str | None:
+    names = set(names)
+    if rel in names:
+        return None
+    key = fold(rel)
+    return next((n for n in sorted(names) if fold(n) == key), None)
+
+
+def check_allowlist(entries: tuple[Entry, ...]) -> list[str]:
+    return [
+        f"(a) allowlist: {e.path} is outside docs/handoff/proposed/, docs/adr/, docs/readers/ "
+        "and docs/STATUS.md"
+        for e in entries
+        if not allowed(e.path)
+    ]
+
+
+def check_pathspec(entries: tuple[Entry, ...], committing: bool) -> list[str]:
+    failed = []
+    for e in entries:
+        if e.path == LEDGER_DIR or e.path.startswith(LEDGER_DIR + "/"):
+            failed.append(f"(b) pathspec: {e.path} names logs/ledger/, which is never named")
+        elif e.respelled:
+            failed.append(f"(b) pathspec: {e.path} is spelled {e.respelled} here; name it exactly")
+        elif e.is_dir:
+            failed.append(f"(b) pathspec: {e.path} is a folder; name each file")
+        elif not e.exists and not e.in_head:
+            failed.append(f"(b) pathspec: {e.path} is neither in the tree nor in HEAD")
+    if committing and entries and not any(e.changed for e in entries):
+        failed.append("(b) pathspec: no named path differs from HEAD; nothing to commit")
+    return failed
+
+
+def check_lint(code: int, summary: str) -> list[str]:
+    if code == 0:
+        return []
+    if code == 1:
+        return [f"(c) lint: {summary}"]
+    return [f"(c) lint could not run: {summary}"]
+
+
+def line_breaks(text: str) -> tuple[str, ...]:
+    found = {c for c in text if c in BREAKS} | ({"\r"} if LONE_CR.search(text) else set())
+    return tuple(sorted(f"U+{ord(c):04X}" for c in found))
+
+
+def lines_of(text: str) -> list[str]:
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
+def added_text(diff: str) -> str:
+    added, header = [], True
+    for line in lines_of(diff):
+        if line.startswith("diff --git "):
+            header = True
+        elif line.startswith("@@"):
+            header = False
+        elif not header and line.startswith("+"):
+            added.append(line[1:])
+    return "\n".join(added)
+
+
+def untracked_diff(path: str, text: str) -> str:
+    lines = lines_of(text)
+    head = f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+    return head + f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
+
+
+def check_scans(diff: str) -> list[str]:
+    added = added_text(diff)
+    failed = [f"(d) scans: hidden character {name}" for name in crew.hidden_characters(added)]
+    return failed + [f"(d) scans: secret shape: {name}" for name in crew.scan_secrets(added)]
+
+
+def check_breaks(entries: tuple[Entry, ...]) -> list[str]:
+    return [
+        f"(d) scans: {e.path} holds the line boundary {name}; git would split its lines"
+        for e in entries
+        for name in e.breaks
+    ]
+
+
+def check_approved(entries: tuple[Entry, ...]) -> list[str]:
+    failed = []
+    for e in entries:
+        if e.path.startswith(ADR_DIR):
+            if e.committed.get("status") == "accepted":
+                failed.append(f"(e) approved: {e.path} is an accepted ADR; it is Michou's")
+            elif e.working.get("status") == "accepted":
+                failed.append(f"(e) approved: {e.path} would accept an ADR; acceptance is Michou's")
+        if e.path.startswith(HANDOFF_DIR):
+            failed += check_handoff(e)
+    return failed
+
+
+def check_handoff(e: Entry) -> list[str]:
+    present = ((e.committed, e.in_head), (e.working, e.exists))
+    sides = [fm for fm, here in present if here] or [{}]
+    failed = []
+    if any(fm.get("from") == "michou" for fm in sides):
+        failed.append(f"(e) approved: {e.path} is from michou; adoption is his")
+    if any(fm.get("status") != "proposed" for fm in sides):
+        failed.append(f"(e) approved: {e.path} has a status other than proposed")
+    return failed
+
+
+def check_quiet(branch: str, operation: str, counts: tuple[int, int] | None) -> list[str]:
+    failed = []
+    if branch != BRANCH:
+        failed.append(f"(f) quiet: the branch is {branch}, not {BRANCH}")
+    if operation:
+        failed.append(f"(f) quiet: a {operation} is in progress")
+    if counts is None:
+        failed.append("(f) quiet: the branch has no upstream")
+    elif counts[0]:
+        failed.append(f"(f) quiet: HEAD is {counts[0]} behind its upstream")
+    return failed
+
+
+def check_message(message: str | None) -> list[str]:
+    if message is None or MESSAGE.fullmatch(message):
+        return []
+    return ["(g) message: one line, `<area>: <what>`, the area lower-case"]
+
+
+def check(facts: Facts) -> list[str]:
+    return [
+        *check_allowlist(facts.entries),
+        *check_pathspec(facts.entries, facts.message is not None),
+        *check_lint(facts.lint_code, facts.lint_summary),
+        *check_scans(facts.diff),
+        *check_breaks(facts.entries),
+        *check_approved(facts.entries),
+        *check_quiet(facts.branch, facts.operation, facts.counts),
+        *check_message(facts.message),
+    ]
+
+
+def verdict(failed: list[str]) -> str:
+    return BLOCK if failed else PASS
+
+
+def render(failed: list[str]) -> str:
+    return "\n".join([verdict(failed), *failed])
+
+
+def payload(
+    entries: tuple[Entry, ...],
+    failed: list[str],
+    sha: str | None,
+    pushed: bool | None,
+    lint: list[str],
+    extra: dict,
+) -> str:
+    record = {
+        "paths": [{"path": e.path, "sha256": e.sha256} for e in entries],
+        "verdict": verdict(failed),
+        "failed": failed,
+        "commit": sha,
+        "pushed": pushed,
+        "lint": lint,
+        **extra,
+    }
+    return json.dumps(record, ensure_ascii=False, indent=2) + "\n"
+
+
+def error_payload(rels: list[str], reason: str, extra: dict) -> str:
+    record = {"paths": [{"path": r, "sha256": None} for r in rels], "error": reason, **extra}
+    return json.dumps(record, ensure_ascii=False, indent=2) + "\n"
