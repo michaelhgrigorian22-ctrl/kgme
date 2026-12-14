@@ -47,6 +47,17 @@ def read_branch_records(settings: dict, main: Path, branch: str) -> list[dict]:
     return found
 
 
+def read_dirty(main: Path, branch: str) -> list[str]:
+    found = []
+    for path, named in workspace.read_worktrees(main):
+        if named.removeprefix("refs/heads/") != branch:
+            continue
+        listed = run_git(["status", "--porcelain=v1", "--untracked-files=no"], path).stdout
+        if listed.strip():
+            found.append(path.name)
+    return found
+
+
 def read_unit_record(settings: dict, main: Path, unit: str) -> dict | None:
     handoff, task = crew.split_unit(unit)
     try:
@@ -57,14 +68,17 @@ def read_unit_record(settings: dict, main: Path, unit: str) -> dict | None:
     return record | {"name": name} if record else None
 
 
-def read_builders(settings: dict, main: Path, units: list[str], branch: str) -> dict[str, str]:
+def read_builders(
+    settings: dict, main: Path, recorded: list[dict], branch: str
+) -> dict[str, tuple[str, ...]]:
     on_branch = {str(r.get("model") or "") for r in read_branch_records(settings, main, branch)}
     fallback = next(iter(on_branch)) if len(on_branch) == 1 else ""
+    units = set(land.review_jobs(recorded)) | set(land.started_models(recorded))
     found = {}
-    for unit in units:
+    for unit in sorted(units):
         record = read_unit_record(settings, main, unit)
         found[unit] = str((record or {}).get("model") or "") or fallback
-    return found
+    return land.builders(recorded, found)
 
 
 def read_commits(main: Path, head: str) -> list[str]:
@@ -78,8 +92,11 @@ def read_hashes(main: Path, commits: list[str]) -> Callable[[int, int], tuple[st
 
     def hashes_of(start: int, end: int) -> tuple[str, ...]:
         if (start, end) not in cache:
-            full = run_git(["diff", "--full-index", commits[start], commits[end]], main).stdout
-            cache[start, end] = land.patch_shas(full)
+            found: tuple[str, ...] = ()
+            for renames in ("--find-renames", "--no-renames"):
+                listed = ["diff", "--full-index", renames, commits[start], commits[end]]
+                found += land.patch_shas(run_git(listed, main).stdout)
+            cache[start, end] = tuple(dict.fromkeys(found))
         return cache[start, end]
 
     return hashes_of
@@ -114,8 +131,7 @@ def read_refusal(
 ) -> tuple[int, str, list[land.Pass]]:
     commits = read_commits(main, head)
     recorded = read_events(settings, main)
-    builders = read_builders(settings, main, list(land.review_jobs(recorded)), branch)
-    found = land.passes(recorded, builders)
+    found = land.passes(recorded, read_builders(settings, main, recorded, branch))
     covered, reached, near = land.cover(len(commits) - 1, read_hashes(main, commits), found)
     if covered is None:
         return REFUSED, land.uncovered(near, commits[reached], head), []
@@ -128,6 +144,9 @@ def read_refusal(
     clashing = land.clashes(read_local(main), changed)
     if clashing:
         return REFUSED, f"changed both locally and on {branch}: {', '.join(clashing)}", covered
+    dirty = read_dirty(main, branch)
+    if dirty:
+        return REFUSED, f"workspace {', '.join(dirty)} holds uncommitted changes", covered
     waiting = merge_rules.is_quiet(merge.read_checkout(main), merge.read_sha(main, "HEAD"))
     if waiting:
         return REFUSED, waiting, covered
@@ -258,8 +277,13 @@ def write_workspaces(
         record = read_unit_record(settings, main, unit)
         if record and record.get("branch") == branch:
             names.add(record["name"])
+    held = set(read_dirty(main, branch))
     removed = []
     for name in sorted(names):
+        if name in held:
+            kept = f"kgme land: workspace {name} kept: it holds uncommitted changes"
+            print(kept, file=sys.stderr)
+            continue
         try:
             workspace.run_remove(settings, main, name)
             removed.append(name)
@@ -318,6 +342,20 @@ def run_land(base: Path, settings: dict, handoff: str, branch: str = "", check: 
     return 0
 
 
+def run_after(
+    base: Path, settings: dict, handoff: str, branch: str = "", check: str = CHECK
+) -> None:
+    try:
+        code = run_land(base, settings, handoff, branch, check)
+    except Exception as error:
+        reason = f"{type(error).__name__}: {read_reason(error)}"
+        print(f"kgme land: {handoff} not landed: {reason}", file=sys.stderr)
+        return
+    if code:
+        said = f"kgme land: {handoff} not landed (exit {code}); the run before it stays finished"
+        print(said, file=sys.stderr)
+
+
 def run_locked(
     main: Path,
     settings: dict,
@@ -368,5 +406,5 @@ def read_finish(
     found = read_events(settings, main)
     if not land.proven(found, handoff, head):
         return []
-    builders = read_builders(settings, main, list(land.review_jobs(found)), branch)
+    builders = read_builders(settings, main, found, branch)
     return land.owned([p for p in land.passes(found, builders) if not p.reason], handoff)
