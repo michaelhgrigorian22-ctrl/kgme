@@ -135,6 +135,9 @@ def run_lint(args: argparse.Namespace) -> int:
         from kgme import toolbox_read  # every third-party thing has its row (ADR-020, 0044)
 
         findings += toolbox_read.read_findings(base)
+        from kgme import cheap, toolbox
+
+        findings += toolbox.check_nous(cheap.read_registry_rows(base), settings)
         from kgme import skills  # a skill copy that drifted from skills/ (HANDOFF-0048 §7)
 
         findings += skills.read_findings(base)
@@ -210,6 +213,10 @@ def run_review(args: argparse.Namespace) -> int:
     if not args.handoff:
         print("kgme review: --handoff is required", file=sys.stderr)
         return 2
+    refused = read_reviewer_refusal(settings)
+    if refused:
+        print(f"kgme review: {refused}", file=sys.stderr)
+        return 2
     if args.patch:
         patch = review_io.read_text(Path(args.patch))
     else:
@@ -232,6 +239,21 @@ def run_review(args: argparse.Namespace) -> int:
         args.handoff, model, dispositions, patch, places, args.dry_run, arbiter=arbiter,
         rulings_seen=tuple(sorted(seen)), contract=read_task_contract(args.handoff, settings),
     )  # fmt: skip
+
+
+def read_reviewer_refusal(settings: dict) -> str | None:
+    from kgme import cheap, classes, paths
+
+    models = settings.get("models", {})
+    provider = models.get("reviewer_provider", cheap.PROVIDER_DEFAULT)
+    model = str(models.get("reviewer", ""))
+    found = classes.read_class(settings, provider, model, cheap.read_registry_rows(paths.root()))
+    if found == classes.TIER2:
+        return None
+    return (
+        f"[models] reviewer_provider {provider} resolves to class {found}; "
+        "a reviewer reads the tree, so it takes tier2 only"
+    )
 
 
 def read_task_contract(unit_name: str, settings: dict) -> str:

@@ -283,6 +283,20 @@ def check_held(
     return found
 
 
+def check_nous(rows: list[Row], settings: dict) -> list[Finding]:
+    from kgme import classes
+
+    found: list[Finding] = []
+    for model in classes.listed_below_tier2(settings, rows):
+        message = (
+            f"kgme.toml [providers] nous_tier2 lists {model}, which resolves below tier2:"
+            " it needs a model row whose `for` cell holds `served by <lab> (response <date>)` and"
+            " `Nous policy <nous_policy>`, and a dated nous_privacy_mode (HANDOFF-0107)"
+        )
+        found.append(Finding(REGISTRY, "toolbox-nous", "advisory", message))
+    return found
+
+
 def folder_sha(listing: list[tuple[str, str]]) -> str:
     """Pure: one sha256 for a folder, from its files' relative paths and sha256s: the sha256
     of the sorted `<path> <sha>` lines. Any file changed, added or removed changes it."""

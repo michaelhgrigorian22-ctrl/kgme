@@ -23,9 +23,14 @@ import re
 import shlex
 import subprocess
 import tarfile
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from kgme import paths
+
+if TYPE_CHECKING:
+    from kgme.toolbox import Row
 
 PROVIDER_DEFAULT = "anthropic"
 CODE = "code"
@@ -38,18 +43,29 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 IDENTITY = ("-c", "user.name=kgme", "-c", "user.email=kgme@localhost")
 
 
-def read_model(settings: dict, key: str) -> tuple[str, str, str]:
+def read_model(settings: dict, key: str, rows: "Iterable[Row]" = ()) -> tuple[str, str, str]:
     """Pure: a `[models]` key's model id, its provider (`[models] <key>_provider`, else
     Anthropic), and that provider's data class (`[providers]`); `ValueError` when unset."""
+    from kgme import classes
+
     models = settings.get("models", {})
     model = models.get(key)
     if not model:
         raise ValueError(f"kgme.toml [models] {key} is not set")
     provider = models.get(f"{key}_provider", PROVIDER_DEFAULT)
-    data_class = settings.get("providers", {}).get(provider)
+    data_class = classes.read_class(settings, provider, str(model), rows)
     if not data_class:
         raise ValueError(f"kgme.toml [providers] {provider} has no data class")
     return model, provider, data_class
+
+
+def read_registry_rows(base: Path) -> "list[Row]":
+    from kgme import toolbox
+
+    registry = base / toolbox.REGISTRY
+    if not registry.is_file() or registry.is_symlink():
+        return []
+    return toolbox.parse_rows(registry.read_text(encoding="utf-8"))[0]
 
 
 def read_red_argv(red: str) -> list[str]:
