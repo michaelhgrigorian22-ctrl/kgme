@@ -113,6 +113,9 @@ def build_parser() -> argparse.ArgumentParser:
     lint_parser.add_argument(
         "--all", action="store_true", help="walk the working tree, untracked files included"
     )
+    lint_parser.add_argument(
+        "--quiet", action="store_true", help="print the blocking lines and the summary only"
+    )
     review_parser = subcommands.add_parser("review", help="run the review loop on the staged diff")
     review_parser.add_argument("--handoff", help="the handoff id under review, e.g. HANDOFF-0029")
     review_parser.add_argument("--reviewer", help="Codex model id; default from kgme.toml [models]")
