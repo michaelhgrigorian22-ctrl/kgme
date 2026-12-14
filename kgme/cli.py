@@ -48,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_commit(argv[1:])
     if argv[:1] == ["status"]:
         return run_status(argv[1:])
+    if argv[:1] == ["land"]:
+        return run_land(argv[1:])
     args = build_parser().parse_args(argv)
     if args.command == "lint":
         return run_lint(args)
@@ -472,6 +474,15 @@ def run_status(argv: list[str]) -> int:
     args = build_status_parser().parse_args(argv)
     base = Path(args.base).resolve() if args.base else paths.root()
     return status.run_status(base, config.read_config(), args.write)
+
+
+def run_land(argv: list[str]) -> int:
+    from kgme import config, land_io, paths
+    from kgme.cli_parser import build_land_parser
+
+    args = build_land_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return land_io.run_land(base, config.read_config(), args.handoff, args.branch)
 
 
 def run_skills(args: argparse.Namespace) -> int:
