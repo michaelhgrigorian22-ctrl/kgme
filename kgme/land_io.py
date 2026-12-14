@@ -1,0 +1,329 @@
+import os
+import re
+import shlex
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+from kgme import crew, events, land, ledger, merge, merge_rules, paths, workspace
+from kgme.review_io import gate_env, read_handoff_path
+from kgme.sync_git import run_git
+
+JOB = "land"
+ACTOR = "kgme.land"
+CHECK = "make check"
+REFUSED, PROTECTED, FAILED = 2, 3, 1
+GIT_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError)
+CREATED = re.compile(r"^created:\s*['\"]?(?P<ts>[^'\"\s]+)", re.MULTILINE)
+
+
+def make(kind: str, run_id: str, handoff: str, summary: str, **more: str | None) -> dict:
+    return events.make_event(
+        source="kgme",
+        actor=ACTOR,
+        kind=kind,
+        job=f"{JOB}:{handoff}",
+        key=f"{JOB}:{handoff}",
+        run_id=run_id,
+        summary=events.clip(events.redact(summary)),
+        **more,
+    )
+
+
+def read_events(settings: dict, main: Path) -> list[dict]:
+    return ledger.read(ledger.read_base_dirs(settings, main), stream="ledger")
+
+
+def read_branch_records(settings: dict, main: Path, branch: str) -> list[dict]:
+    found = []
+    for path, named in workspace.read_worktrees(main):
+        if named.removeprefix("refs/heads/") != branch:
+            continue
+        record = workspace.read_record(settings, main, path.name)
+        if record:
+            found.append(record | {"name": path.name})
+    return found
+
+
+def read_unit_record(settings: dict, main: Path, unit: str) -> dict | None:
+    handoff, task = crew.split_unit(unit)
+    try:
+        name = crew.workspace_name(handoff, task or "")
+    except ValueError:
+        return None
+    record = workspace.read_record(settings, main, name)
+    return record | {"name": name} if record else None
+
+
+def read_builders(settings: dict, main: Path, units: list[str], branch: str) -> dict[str, str]:
+    on_branch = {str(r.get("model") or "") for r in read_branch_records(settings, main, branch)}
+    fallback = next(iter(on_branch)) if len(on_branch) == 1 else ""
+    found = {}
+    for unit in units:
+        record = read_unit_record(settings, main, unit)
+        found[unit] = str((record or {}).get("model") or "") or fallback
+    return found
+
+
+def read_commits(main: Path, head: str) -> list[str]:
+    fork = run_git(["merge-base", land.TRUNK, head], main).stdout.strip()
+    listed = run_git(["rev-list", "--first-parent", "--reverse", f"{fork}..{head}"], main).stdout
+    return [fork, *listed.split()]
+
+
+def read_hashes(main: Path, commits: list[str]) -> Callable[[int, int], tuple[str, ...]]:
+    cache: dict[tuple[int, int], tuple[str, ...]] = {}
+
+    def hashes_of(start: int, end: int) -> tuple[str, ...]:
+        if (start, end) not in cache:
+            full = run_git(["diff", "--full-index", commits[start], commits[end]], main).stdout
+            cache[start, end] = land.patch_shas(full)
+        return cache[start, end]
+
+    return hashes_of
+
+
+def read_changed(main: Path, fork: str, head: str) -> list[str]:
+    listed = run_git(["diff", "--name-only", "--no-renames", "-z", fork, head], main).stdout
+    return [p for p in listed.split("\0") if p]
+
+
+def read_local(main: Path) -> list[str]:
+    listed = run_git(["status", "--porcelain=v1", "-z", "--untracked-files=all"], main).stdout
+    tokens = [t for t in listed.split("\0") if t]
+    found, index = [], 0
+    while index < len(tokens):
+        entry = tokens[index]
+        found.append(entry[3:])
+        if entry[:1] in ("R", "C") and index + 1 < len(tokens):
+            found.append(tokens[index + 1])
+            index += 1
+        index += 1
+    return found
+
+
+def read_landed(main: Path, head: str) -> bool:
+    done = run_git(["merge-base", "--is-ancestor", head, land.TRUNK], main, check=False)
+    return done.returncode == 0
+
+
+def read_refusal(
+    main: Path, settings: dict, handoff: str, branch: str, head: str
+) -> tuple[int, str, list[land.Pass]]:
+    commits = read_commits(main, head)
+    recorded = read_events(settings, main)
+    builders = read_builders(settings, main, list(land.review_jobs(recorded)), branch)
+    found = land.passes(recorded, builders)
+    covered, reached, near = land.cover(len(commits) - 1, read_hashes(main, commits), found)
+    if covered is None:
+        return REFUSED, land.uncovered(near, commits[reached], head), []
+    if not land.owned(covered, handoff):
+        return REFUSED, f"no PASS of {handoff} covers any part of {branch}", []
+    changed = read_changed(main, commits[0], head)
+    guarded = land.protected(changed)
+    if guarded:
+        return PROTECTED, f"the diff touches {', '.join(guarded)}", covered
+    clashing = land.clashes(read_local(main), changed)
+    if clashing:
+        return REFUSED, f"changed both locally and on {branch}: {', '.join(clashing)}", covered
+    waiting = merge_rules.is_quiet(merge.read_checkout(main), merge.read_sha(main, "HEAD"))
+    if waiting:
+        return REFUSED, waiting, covered
+    return 0, "", covered
+
+
+def run_check(main: Path, check: str) -> tuple[int, str]:
+    try:
+        done = subprocess.run(
+            shlex.split(check), cwd=main, capture_output=True, text=True,
+            env=gate_env(dict(os.environ)), timeout=merge_rules.CHECK_TIMEOUT,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 1, str(error)
+    return done.returncode, done.stdout[-1500:] + done.stderr[-1500:]
+
+
+def read_reason(error: Exception) -> str:
+    return str(getattr(error, "stderr", "") or error).strip()[:200]
+
+
+def write_abort(main: Path) -> str:
+    done = run_git(["merge", "--abort"], main, check=False)
+    if done.returncode == 0:
+        return "the merge was aborted"
+    return f"`git merge --abort` failed, MERGE_HEAD may remain: {done.stderr.strip()[:200]}"
+
+
+def write_merge(main: Path, handoff: str, branch: str, head: str, check: str) -> str:
+    message = f"land: merge {branch} at {head[:12]} ({handoff})"
+    started = run_git(["merge", "--no-ff", "--no-commit", "--quiet", head], main, check=False)
+    if started.returncode != 0:
+        applied = (started.stderr or started.stdout).strip()[:200]
+        return f"the merge did not apply: {applied}; {write_abort(main)}"
+    code, output = run_check(main, check)
+    if code != 0:
+        print(output, file=sys.stderr)
+        return f"`{check}` was red (exit {code}); {write_abort(main)}"
+    try:
+        run_git(["commit", "--quiet", "--no-edit", "--message", message], main)
+    except GIT_ERRORS as error:
+        return f"the merge commit failed: {read_reason(error)}; {write_abort(main)}"
+    return ""
+
+
+def read_audit_path(main: Path, settings: dict, audit: str) -> str:
+    folder = paths.audit_dir(settings, main)
+    named = sorted(folder.glob(f"{audit}-*.md")) if folder.is_dir() else []
+    return named[0].relative_to(main).as_posix() if named else ""
+
+
+def read_completed(main: Path, report: str) -> str:
+    try:
+        text = (main / report).read_text(encoding="utf-8") if report else ""
+    except OSError:
+        text = ""
+    found = CREATED.search(text.split("\n---", 1)[0])
+    return found["ts"] if found else events.now_iso()
+
+
+def read_report(main: Path, settings: dict, handoff: str, covered: list[land.Pass]) -> str:
+    mine = land.owned(covered, handoff)
+    return read_audit_path(main, settings, mine[-1].audit) if mine and mine[-1].audit else ""
+
+
+def write_handoff(
+    main: Path, settings: dict, handoff: str, report: str, local: set[str]
+) -> list[str]:
+    folder = paths.handoff_dir(settings, main)
+    found = read_handoff_path(folder, handoff)
+    if found is None:
+        return []
+    moved = folder / "done" / found.name
+    old = (folder / found.name).relative_to(main).as_posix()
+    new = moved.relative_to(main).as_posix()
+    completed = read_completed(main, report)
+    if found.parent == folder:
+        text = found.read_text(encoding="utf-8")
+        closed = land.closed_text(text, completed, report) if report else None
+        if closed is None:
+            return []
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        run_git(["--literal-pathspecs", "mv", "--", old, new], main)
+    elif found == moved and new in local:
+        text = found.read_text(encoding="utf-8")
+        closed = land.closed_text(text, completed, report) if report else None
+    else:
+        return []
+    if closed is not None:
+        moved.write_text(closed, encoding="utf-8")
+    run_git(["--literal-pathspecs", "add", "--", new], main)
+    return [old, new]
+
+
+def write_close(main: Path, settings: dict, handoff: str, covered: list[land.Pass]) -> str:
+    units = {p.unit for p in covered}
+    named = land.audits_of(read_events(settings, main), units)
+    local = set(read_local(main))
+    audits = [a for a in (read_audit_path(main, settings, i) for i in named) if a in local]
+    report = read_report(main, settings, handoff, covered)
+    if audits:
+        run_git(["--literal-pathspecs", "add", "--", *audits], main)
+    moved = write_handoff(main, settings, handoff, report, local)
+    staged = [*audits, *moved]
+    closed = bool(moved)
+    folder = paths.handoff_dir(settings, main)
+    found = read_handoff_path(folder, handoff)
+    still = found is not None and found.parent == folder
+    kept = f", {handoff} stays open: no PASS of its own names a report" if still else ""
+    if not staged:
+        return f"nothing to file{kept}"
+    message = f"land: close {handoff} with its review audits ({handoff})"
+    run_git(["--literal-pathspecs", "commit", "--quiet", "--message", message, "--", *staged], main)
+    return f"filed {len(audits)} audit(s)" + (", the handoff in done/" if closed else kept)
+
+
+def write_workspaces(
+    main: Path, settings: dict, branch: str, covered: list[land.Pass]
+) -> list[str]:
+    names = {r["name"] for r in read_branch_records(settings, main, branch)}
+    for unit in {p.unit for p in covered}:
+        record = read_unit_record(settings, main, unit)
+        if record and record.get("branch") == branch:
+            names.add(record["name"])
+    removed = []
+    for name in sorted(names):
+        try:
+            workspace.run_remove(settings, main, name)
+            removed.append(name)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+            print(f"kgme land: workspace {name} not removed: {error}", file=sys.stderr)
+    return removed
+
+
+def run_land(base: Path, settings: dict, handoff: str, branch: str = "", check: str = CHECK) -> int:
+    from kgme import sync_io
+
+    main = ledger.read_main_checkout(base)
+    branch = branch or crew.integration_branch(handoff)
+    dirs = ledger.read_base_dirs(settings, main)
+    run_id = events.new_ulid()
+    intent = make("intent", run_id, handoff, f"kgme land {handoff} {branch}")
+    intent_id = ledger.append(intent, dirs)
+
+    def close(code: int, words: str, status: str) -> int:
+        cls = None if code == 0 else "blocking"
+        outcome = make("outcome", run_id, handoff, words, status=status, class_=cls, ref=intent_id)
+        ledger.append(outcome, dirs)
+        print(f"kgme land: {words}", file=sys.stdout if code == 0 else sys.stderr)
+        return code
+
+    head = merge.read_sha(main, f"refs/heads/{branch}")
+    if not head:
+        return close(REFUSED, f"refused: no branch {branch}", "refused")
+    token = land.proven_token(head)
+    landed = f"{branch} at {head[:12]} on {land.TRUNK}"
+    code, why = 0, ""
+    try:
+        already = read_landed(main, head)
+        if already:
+            covered = read_finish(main, settings, handoff, branch, head)
+            landed = f"already landed: {landed}"
+        else:
+            code, why, covered = read_refusal(main, settings, handoff, branch, head)
+    except GIT_ERRORS as error:
+        return close(FAILED, f"could not read: {read_reason(error)}", "error")
+    if not already:
+        if code == PROTECTED:
+            print(land.approve_line(head))
+            note = land.approve_note(branch, crew.integration_branch(handoff))
+            return close(PROTECTED, f"{token} waits for Michou: {why}{note}", "refused")
+        if code:
+            return close(code, f"refused: {why}", "refused")
+        failed = write_merge(main, handoff, branch, head, check)
+        if failed:
+            return close(FAILED, f"not landed: {failed}", "error")
+        landed = f"landed {landed}"
+    if not covered:
+        return close(0, f"{landed}; nothing of {handoff} left to file", "ok")
+    try:
+        filed = write_close(main, settings, handoff, covered)
+    except GIT_ERRORS as error:
+        again = "run kgme land again to finish"
+        reason = read_reason(error)
+        return close(FAILED, f"{token} {landed}; filing failed: {reason}; {again}", "error")
+    removed = write_workspaces(main, settings, branch, covered)
+    close(0, f"{landed}; {filed}; removed {len(removed)} workspace(s)", "ok")
+    if sync_io.run_sync(main, settings) != 0:
+        print("kgme land: kgme sync did not push; run it again", file=sys.stderr)
+    return 0
+
+
+def read_finish(
+    main: Path, settings: dict, handoff: str, branch: str, head: str
+) -> list[land.Pass]:
+    found = read_events(settings, main)
+    if not land.proven(found, handoff, head):
+        return []
+    builders = read_builders(settings, main, list(land.review_jobs(found)), branch)
+    return land.owned([p for p in land.passes(found, builders) if not p.reason], handoff)
