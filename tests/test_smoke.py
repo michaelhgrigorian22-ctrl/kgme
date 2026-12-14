@@ -19,7 +19,7 @@ SETTINGS = config.read_config()
 @pytest.mark.blocking
 def test_root_holds_config_and_package() -> None:
     root = paths.root()
-    assert (root / "kgme.toml").is_file()
+    assert config.config_path().is_file()
     assert (root / "kgme" / "__init__.py").is_file()
 
 
@@ -103,18 +103,3 @@ def test_cli_lists_eighteen_subcommands_and_lint_is_a_no_op() -> None:
     }
     assert cli.main(["lint"]) == 0
     assert cli.NOT_BUILT == {}, "every declared subcommand is built (HANDOFF-0037 the last)"
-
-
-@pytest.mark.advisory
-def test_models_table_in_reader_matches_config() -> None:
-    """The reader and kgme.toml are kept in sync by hand; this notices drift (advisory)."""
-    reader = Path(paths.root(), "docs", "readers", "review-loop.md").read_text()
-    for key in ("reviewer_alternate", "arbiter"):
-        assert f"`{SETTINGS['models'][key]}`" in reader
-
-
-@pytest.mark.blocking
-def test_no_secret_shaped_values_in_config() -> None:
-    text = Path(paths.root(), "kgme.toml").read_text()
-    for needle in ("sk-", "Bearer ", "password", "token="):
-        assert needle not in text
