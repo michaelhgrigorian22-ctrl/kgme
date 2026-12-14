@@ -29,8 +29,11 @@ writes each profile's `plugins/kgme-fence/` and runs `hermes … plugins enable`
 """
 
 import argparse
+import functools
 import json
+import subprocess
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -48,6 +51,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_commit(argv[1:])
     if argv[:1] == ["status"]:
         return run_status(argv[1:])
+    if argv[:1] == ["land"]:
+        return run_land(argv[1:])
+    if argv[:1] == ["handoff"]:
+        return run_handoff(argv[1:])
     args = build_parser().parse_args(argv)
     if args.command == "lint":
         return run_lint(args)
@@ -331,15 +338,32 @@ def run_loop(args: argparse.Namespace) -> int:
     template, refused = read_arbiters(settings)
     if refused:
         print(f"kgme loop: {refused}; findings are not arbitrated until then", file=sys.stderr)
+    workspace = Path(args.workspace or ".").resolve()
     return loop.run_loop(
         queue,
-        Path(args.workspace or ".").resolve(),
+        workspace,
         review_run.read_places(False),
         settings["models"].get("arbiters", []) if template else [],
         template,
         stall=timedelta(minutes=args.stall_minutes),
         model=settings["models"].get("builder", ""),
+        land=read_landing(workspace, settings),
     )
+
+
+def read_landing(workspace: Path, settings: dict) -> Callable[[str], None] | None:
+    from kgme import land, land_io, paths
+    from kgme.sync_git import run_git
+
+    try:
+        named = run_git(["symbolic-ref", "--short", "-q", "HEAD"], workspace, check=False)
+        branch = named.stdout.strip() if named.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        branch = ""
+    if branch in ("", land.TRUNK):
+        print("kgme loop: the workspace is on no branch of its own; nothing to land after it")
+        return None
+    return functools.partial(land_io.run_after, paths.root(), settings, branch=branch)
 
 
 def run_brief(args: argparse.Namespace) -> int:
@@ -436,13 +460,17 @@ def run_workspace(args: argparse.Namespace) -> int:
 
 def run_crew(args: argparse.Namespace) -> int:
     """`kgme crew --handoff HANDOFF-NNNN`, and `kgme crew check-plan FILE` (HANDOFF-0048)."""
-    from kgme import config, crew_io, ledger, paths
+    from kgme import config, crew_io, land_io, ledger, paths
 
     if args.action is None and not args.handoff:
         print("kgme crew: --handoff HANDOFF-NNNN, or check-plan FILE", file=sys.stderr)
         return 2
     main = ledger.read_main_checkout(paths.root())
-    return crew_io.run_crew_command(args, main, config.read_config())
+    settings = config.read_config()
+    code = crew_io.run_crew_command(args, main, settings)
+    if code == 0 and args.action is None:
+        land_io.run_after(main, settings, args.handoff)
+    return code
 
 
 def run_fence(argv: list[str]) -> int:
@@ -472,6 +500,24 @@ def run_status(argv: list[str]) -> int:
     args = build_status_parser().parse_args(argv)
     base = Path(args.base).resolve() if args.base else paths.root()
     return status.run_status(base, config.read_config(), args.write)
+
+
+def run_land(argv: list[str]) -> int:
+    from kgme import config, land_io, paths
+    from kgme.cli_parser import build_land_parser
+
+    args = build_land_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return land_io.run_land(base, config.read_config(), args.handoff, args.branch)
+
+
+def run_handoff(argv: list[str]) -> int:
+    from kgme import config, handoff_open, paths
+    from kgme.cli_parser import build_handoff_parser
+
+    args = build_handoff_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return handoff_open.run_open(base, config.read_config(), args.handoff, args.word)
 
 
 def run_skills(args: argparse.Namespace) -> int:

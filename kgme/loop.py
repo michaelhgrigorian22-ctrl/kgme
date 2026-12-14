@@ -73,6 +73,7 @@ AT_TIME = re.compile(
     r"(?:try again at|resets(?: at)?) (?P<h>\d{1,2})(?::(?P<m>\d{2}))? ?(?P<ap>[ap]m)", re.I
 )
 IN_SPAN = re.compile(r"try again in (?:(?P<h>\d+) hours?)?,? ?(?:(?P<m>\d+) min)?", re.I)
+LANDABLE = ("closed", "ready")
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 
@@ -506,6 +507,7 @@ def run_loop(
     adapter=None,
     on_process: Callable | None = None,
     after_exit: Callable | None = None,
+    land: Callable[[str], None] | None = None,
 ) -> int:
     """The command: each handoff of the queue to its close, then the closing screen. A queue
     entry `HANDOFF-NNNN:<task>` is one crew task (HANDOFF-0048): its events are keyed by that
@@ -539,7 +541,15 @@ def run_loop(
             caffeinate.terminate()
             caffeinate.wait()
     print(closing_screen(runs))
+    if land is not None:
+        run_landings(runs, land)
     return 0 if all(r.status in ("closed", "ready") for r in runs) else 1
+
+
+def run_landings(runs: list[Run], land: Callable[[str], None]) -> None:
+    for run in runs:
+        if run.status in LANDABLE and run.commit and ":" not in run.handoff:
+            land(run.handoff)
 
 
 def _loop_event(kind: str, run: Run, parent: str | None, summary: str, **more) -> dict:
