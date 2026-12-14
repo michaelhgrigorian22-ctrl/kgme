@@ -252,8 +252,10 @@ def run_cycle(
         review_parse.default_unclassed_to_advisory(findings), state.rulings
     )
     verdict_word = review_parse.verdict(findings)
-    number = review_io.read_next_audit_number(places.audit_dir)
-    audit_id = f"AUDIT-{number:04d}"
+    from kgme import audit_ids
+
+    audit_id = audit_ids.run_reserve(places)
+    number = int(audit_id.removeprefix("AUDIT-"))
     audit_path = places.audit_dir / f"{audit_id}-review-{handoff.lower()}-cycle-{cycle}.md"
     audit_body = review_text.audit_text(
         number, handoff, cycle, sha, model, findings, verdict_word, raw
@@ -338,11 +340,10 @@ def write_halt(
 
 
 def write_gate(
-    handoff: str, code: int, output: str, places: Places, arbiter: str, tree: str | None = None
+    handoff: str, code: int, output: str, places: Places, arbiter: str, tree: str = ""
 ) -> int:
     """Effect: one `gate:` note with the gate's failing count; on measure (c), the halt.
     Returns the exit code `kgme review` gives a red gate: 3 on a halt, else 2."""
-    tree = review_io.take_gate_tree(places.tree) if tree is None else tree
     history = review_io.read_handoff_events(handoff, places.dirs)
     failing = review.gate_failures(code, output)
     gates = sum(1 for e in history if (e["key"] or "").startswith("gate:"))

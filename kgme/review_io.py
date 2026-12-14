@@ -118,23 +118,14 @@ def gate_env(environ: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in environ.items() if not k.startswith(GATE_STRIPS)}
 
 
-def run_make_check(root: Path) -> tuple[int, str]:
-    """The gate, in `root` (the tree under review), in a clean environment. A red gate is
-    not reviewed."""
+def run_make_check(root: Path) -> tuple[int, str, str]:
     before = run_tree_snapshot(root)
     done = subprocess.run(
         ["make", "check"], capture_output=True, text=True, cwd=root, env=gate_env(dict(os.environ))
     )
     after = run_tree_snapshot(root) if before else ""
-    GATE_TREES[str(root.resolve())] = before if before and before == after else ""
-    return done.returncode, done.stdout[-2000:] + done.stderr[-2000:]
-
-
-GATE_TREES: dict[str, str] = {}
-
-
-def take_gate_tree(root: Path) -> str:
-    return GATE_TREES.pop(str(root.resolve()), "")
+    tree = before if before and before == after else ""
+    return done.returncode, done.stdout[-2000:] + done.stderr[-2000:], tree
 
 
 def run_tree_snapshot(root: Path) -> str:

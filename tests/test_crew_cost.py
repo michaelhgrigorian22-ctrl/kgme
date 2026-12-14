@@ -1,4 +1,6 @@
+import ast
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -177,7 +179,7 @@ def test_a_crew_start_prints_and_records_the_forecast_before_any_builder(
     tmp_path, monkeypatch, capsys
 ):
     monkeypatch.setenv("PATH", toy.bin_with_fake_codex(tmp_path))
-    monkeypatch.setattr(crew_cost, "read_power", lambda: crew_cost.Power(True, 40))
+    monkeypatch.setattr(crew_io, "read_power", lambda: crew_cost.Power(True, 40))
     monkeypatch.setattr(
         crew_cost,
         "task_cost",
@@ -285,5 +287,22 @@ def test_power_is_parsed_from_pmset_text():
     assert crew_cost.parse_power("") is None
 
 
+@pytest.mark.blocking
+def test_crew_cost_imports_no_subprocess():
+    tree = ast.parse(Path(crew_cost.__file__).read_text(encoding="utf-8"))
+    imported = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    } | {
+        (node.module or "").split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+    }
+    assert "subprocess" not in imported
+    assert not hasattr(crew_cost, "read_power")
+
+
 def test_the_suite_never_reads_the_real_power():
-    assert crew_cost.read_power() == crew_cost.Power(False, None)
+    assert crew_io.read_power() == crew_cost.Power(False, None)

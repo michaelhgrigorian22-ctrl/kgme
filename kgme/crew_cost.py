@@ -2,7 +2,6 @@ import dataclasses
 import math
 import re
 import statistics
-import subprocess
 from collections.abc import Callable
 from datetime import datetime
 
@@ -204,13 +203,3 @@ def parse_power(text: str) -> Power | None:
     charge = CHARGE.search(text) if on_battery else None
     minutes = int(charge.group(1)) * 60 + int(charge.group(2)) if charge else None
     return Power(on_battery, minutes)
-
-
-def read_power() -> Power | None:
-    try:
-        done = subprocess.run(
-            ["pmset", "-g", "batt"], capture_output=True, text=True, timeout=10, check=False
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return parse_power(done.stdout) if done.returncode == 0 else None

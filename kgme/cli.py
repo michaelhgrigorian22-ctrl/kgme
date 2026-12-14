@@ -188,6 +188,11 @@ def run_review(args: argparse.Namespace) -> int:
     if args.action == "override":
         print(review_io.write_override(args.handoff, args.reason, places))
         return 0
+    if args.action == "audit-id":
+        from kgme import audit_ids
+
+        print(audit_ids.run_reserve(places))
+        return 0
     if args.action == "arbitrate":
         template, refused = read_arbiters(settings)
         if refused:
@@ -215,12 +220,12 @@ def run_review(args: argparse.Namespace) -> int:
     # the settled rulings this cycle knew before its gate, named in its intent (cycle 2 F8)
     seen = review.loop_state(review_io.read_handoff_events(args.handoff, places.dirs)).rulings
     if not args.skip_check and not args.dry_run:
-        code, output = review_io.run_make_check(places.tree)
+        code, output, tree = review_io.run_make_check(places.tree)
         if code != 0:
             print(output[-1500:], file=sys.stderr)
             print("kgme review: make check failed; a red gate is not reviewed", file=sys.stderr)
-            return review_run.write_gate(args.handoff, code, output, places, arbiter)
-        review_run.write_gate(args.handoff, code, output, places, arbiter)
+            return review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
+        review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
     model = args.reviewer or settings["models"]["reviewer"]
     dispositions = review_io.read_text(Path(args.dispositions)) if args.dispositions else ""
     return review_run.run_cycle(
@@ -354,12 +359,36 @@ def run_agent(args: argparse.Namespace) -> int:
         return roles_io.run_show(base, settings, args.id)
     if args.action == "new":
         return roles_io.run_new(base, settings, args.department, args.role)
+    if args.action in ("score", "gap"):
+        return run_oversight(args, base, settings)
     from kgme import roles_run
 
     return roles_run.run_agent(
         base, settings, args.id, args.task,
         headless=args.print, handoff=args.handoff, dry_run=args.dry_run,
     )  # fmt: skip
+
+
+def run_oversight(args: argparse.Namespace, base: Path, settings: dict) -> int:
+    from kgme import agent_score_io, ledger, paths
+
+    root = Path(args.root).resolve() if args.root else None
+    dirs = None
+    if root is not None:
+        dirs = ledger.Dirs(
+            ledger=paths.ledger_dir(settings, root),
+            trace=paths.trace_dir(settings, root),
+            read_only_tools=tuple(settings["hooks"]["read_only_tools"]),
+        )
+    if args.action == "gap":
+        return agent_score_io.run_gap(base, settings, args.id, dirs)
+    auditor = None if args.no_auditor else agent_score_io.run_auditor_session(base, settings)
+    if args.eval:
+        return agent_score_io.run_eval(base, settings, Path(args.eval), dirs, root, auditor)
+    if not args.run or root is not None:
+        print("kgme agent score: name one run, or --eval with a file", file=sys.stderr)
+        return 2
+    return agent_score_io.run_score(base, settings, args.run, None, auditor)
 
 
 def run_workspace(args: argparse.Namespace) -> int:

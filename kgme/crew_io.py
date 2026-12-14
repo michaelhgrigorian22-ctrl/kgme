@@ -45,6 +45,7 @@ from kgme import (
     crew,
     crew_cost,
     crew_resume,
+    crew_resume_io,
     events,
     ledger,
     loop,
@@ -225,7 +226,8 @@ def run_plan_loop(
     tier1 = tuple(settings["paths"].get("tier1_paths", []))
     plan_unit = f"{handoff}:plan"
     plan_places = dataclasses.replace(places, prompt_path=main / PLAN_PROMPT)
-    carried = crew_resume.read_carried(plan_unit, places, run, read_rulings_text(plan_unit, places))
+    rulings = read_rulings_text(plan_unit, places)
+    carried = crew_resume_io.read_carried(plan_unit, places, run, rulings)
     prior, refusals, findings, dispositions = carried.prior, [], carried.findings, ""
     rulings, opening = carried.rulings, carried.dispositions
     seen: dict[str, int] = {}  # a plan's sha -> the settled rulings there were when it was reviewed
@@ -266,7 +268,7 @@ def run_plan_loop(
         seen[sha] = settled
         review_io.write_text(folder / "plan.md", plan)
         code = 0
-        if not crew_resume.run_standing_plan(handoff, plan, places):
+        if not crew_resume_io.run_standing_plan(handoff, plan, places):
             code = review_run.run_cycle(
                 plan_unit, reviewer, dispositions or opening, plan, plan_places, False
             )
@@ -280,7 +282,7 @@ def run_plan_loop(
                     "note",
                     f"plan:{cycle}",
                     parent,
-                    crew_resume.read_plan_pass_summary(handoff, cycle, sha, places, folder),
+                    crew_resume_io.read_plan_pass_summary(handoff, cycle, sha, places, folder),
                 ),
                 places.dirs,
             )
@@ -519,7 +521,7 @@ def run_merge_gate(
     the scanner, the trial; returns (refusals, the merge commit sha when green, changed)."""
     base = workspace.read_integration_head(main, task.handoff)
     head = run_git(["rev-parse", f"refs/heads/{record['branch']}"], main).stdout.strip()
-    since = crew_resume.read_fork_point(main, base, head)
+    since = crew_resume_io.read_fork_point(main, base, head)
     changed = read_changed(main, since, head)
     # what the builder wrote in its workspace and never committed is judged too (cycle 2
     # F19): a stray tracked edit or an untracked file outside the task's Outputs refuses
@@ -560,6 +562,16 @@ def run_merge_gate(
         if "make check not repeated" in line:
             changed.insert(0, f"({line})")
     return refusals, sha if not refusals else "", changed
+
+
+def read_power() -> crew_cost.Power | None:
+    try:
+        done = subprocess.run(
+            ["pmset", "-g", "batt"], capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return crew_cost.parse_power(done.stdout) if done.returncode == 0 else None
 
 
 def read_scanner_name(settings: dict) -> str:
@@ -664,8 +676,8 @@ def run_codex_cycle(
     patch = run_git(["diff", "--cached"], ws).stdout
     if not patch.strip():
         return "done", ""  # nothing staged: the loop closes it as ended, no PASS
-    code, output = review_io.run_make_check(ws)
-    gate = review_run.write_gate(name, code, output, places, "pair", review_io.take_gate_tree(ws))
+    code, output, tree = review_io.run_make_check(ws)
+    gate = review_run.write_gate(name, code, output, places, "pair", tree)
     if code != 0:
         if gate == 3:
             return "halted", "the gate halted: the failing count has not fallen"
@@ -752,7 +764,7 @@ def run_crew(
     """The command: plan, dispatch at width `[crew] parallel`, gate, integrate, stop at
     `awaiting approval` (§3 to §6)."""
     progress = crew_resume.Progress(handoff)
-    return crew_resume.run_stoppable(
+    return crew_resume_io.run_stoppable(
         lambda: run_crew_steps(
             handoff, main, settings, places, arbiters, template, planner, run_task,
             merge_gate, stall, arbitrate, fresh, progress,
@@ -817,7 +829,7 @@ def run_crew_steps(
     cost = crew_cost.task_cost(ledger.read(places.dirs, stream="ledger"))
     planner = crew_cost.carry(planner, crew_cost.request_line(cost))
     plan_reviewer = other_vendor_reviewer(vendor_of(planner_model), settings)
-    reused = crew_resume.run_reused_plan(progress, places, folder, fresh)
+    reused = crew_resume_io.run_reused_plan(progress, places, folder, fresh)
     if reused is not None:
         tasks = resolve_tasks(crew.parse_plan(reused), settings)
         state = {"plan_cycles": 0, "plan_refusals": 0, "stopped": ""}
@@ -854,12 +866,12 @@ def run_crew_steps(
             places.dirs,
         )
         return 1
-    start = crew_resume.read_start(settings, main, places, tasks, run, folder, fresh)
+    start = crew_resume_io.read_start(settings, main, places, tasks, run, folder, fresh)
     if start.leftover:
-        return crew_resume.run_leftover(progress, places, start.leftover)
+        return crew_resume_io.run_leftover(progress, places, start.leftover)
     print(crew_resume.start_line(handoff, tasks, start))
     forecast = crew_cost.forecast_line(
-        crew_cost.building(start), len(start.gate), cost, crew_cost.read_power()
+        crew_cost.building(start), len(start.gate), cost, read_power()
     )
     print(forecast)
     ledger.append(_event(handoff, run, "note", "forecast", intent, forecast), places.dirs)
@@ -892,7 +904,7 @@ def run_crew_steps(
                 )
             held = start.gate.get(task.name) or start.resume.get(task.name)
             ws, record = held or workspace.run_create(settings, main, task, run)
-            record = crew_resume.write_held_task(settings, main, task, record, start)
+            record = crew_resume_io.write_held_task(settings, main, task, record, start)
             ledger.append(
                 _event(
                     handoff,
@@ -1014,7 +1026,7 @@ def run_crew_steps(
     state["gate"] = f"{line}; scanner: {read_scanner_name(settings)}"
     code = 1
     int_unit = f"{handoff}:integration"
-    if check_ok and crew_resume.read_standing_pass(int_unit, patch, places):
+    if check_ok and crew_resume_io.read_standing_pass(int_unit, patch, places):
         print(f"kgme crew {handoff}: integration review PASS reused for the same diff")
         code = 0
     elif check_ok:
@@ -1069,7 +1081,7 @@ def run_integration_review(
     run_git(["worktree", "add", "-q", "--detach", str(where), head], main, timeout=120)
     try:
         candidate = dataclasses.replace(places, workspace=where)
-        dispositions = crew_resume.read_new_run_dispositions(int_unit, places, head)
+        dispositions = crew_resume_io.read_new_run_dispositions(int_unit, places, head)
         return review_run.run_cycle(int_unit, reviewer, dispositions, patch, candidate, False)
     finally:
         run_git(["worktree", "remove", "--force", str(where)], main, check=False, timeout=120)

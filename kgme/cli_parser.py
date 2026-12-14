@@ -139,6 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
     override = review_actions.add_parser("override", help="Michou's override of a halt")
     override.add_argument("--handoff", required=True)
     override.add_argument("--reason", required=True)
+    review_actions.add_parser("audit-id", help="reserve the next AUDIT id and print it (0110)")
     arbitrate = review_actions.add_parser(
         "arbitrate", help="send one finding to the arbiter pair of [models] arbiters (0043)"
     )
@@ -244,3 +245,11 @@ def add_agent(subcommands: argparse._SubParsersAction) -> None:
     run.add_argument("--handoff", help="the handoff a loose role builds")
     run.add_argument("--print", action="store_true", help="headless (claude -p); tight only")
     run.add_argument("--dry-run", action="store_true", help="print the argv and prompt only")
+    score = actions.add_parser("score", help="score one agent run's trace against its rubric")
+    score.add_argument("run", nargs="?", help="the run id or its agent:run intent id")
+    score.add_argument("--no-auditor", action="store_true", help="code-scored dimensions only")
+    score.add_argument("--eval", help="score the labelled runs of this file; print agreement")
+    score.add_argument("--root", help="--eval only: the checkout whose streams are read")
+    gap = actions.add_parser("gap", help="a role's last 20 scored runs against its rubric")
+    gap.add_argument("id")
+    gap.add_argument("--root", help="the checkout whose streams are read")

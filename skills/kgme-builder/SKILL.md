@@ -9,7 +9,7 @@ You are a `loose` builder in a KGME workspace (`~/Projects/KGME/work/<handoff>-<
 
 ## The route (HANDOFF-0048 amendment 2)
 1. **Red first.** Run the task's acceptance check and see it red. If it is green already, say so and stop: the task is misdescribed.
-2. **Build** inside the Outputs (plus `tests/` and `logs/scratch/`); the guard and the sandbox refuse everything else, and the merge gate refuses it again later. Keep files near 300 lines, effects named `read_*`, `write_*`, `run_*` and apart from logic (ADR-015).
+2. **Build** inside the Outputs (plus `tests/` and `logs/scratch/`); the guard and the sandbox refuse everything else, and the merge gate refuses it again later. Keep files near 300 lines, effects named `read_*`, `write_*`, `run_*` and apart from logic (ADR-015). A report takes its id from `uv run --frozen --project <main checkout> kgme review audit-id`, never from a scan.
 3. **Check.** The acceptance check red first, then green. Do not take `make check` run here as the gate: the sandbox denies the network the server tests need and the loop fence colours the hook tests, so it is red here while green at the gate; the review (step 4) runs `make check`, ruff and lint included, outside the sandbox and reports a red one to you.
 4. **Stage and review.** `git add -- <path>`, one call per Output, then
    `uv run --frozen --project <main checkout> kgme review --handoff <handoff>:<task>`
@@ -21,3 +21,6 @@ You are a `loose` builder in a KGME workspace (`~/Projects/KGME/work/<handoff>-<
 
 ## Never
 Edit a human path, a dependency file, `kgme.toml`, the hooks, or the handoff. Touch another task's Outputs. Run the reviewer with write access. Ask: there is nobody; decide, record why in your dispositions, keep going, and stop only when progress stops.
+
+## Lessons
+See `lessons.md` beside this file, and keep it short.
