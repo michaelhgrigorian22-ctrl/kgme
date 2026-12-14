@@ -1,5 +1,5 @@
 ---
-id: AUDIT-0289
+id: AUDIT-0373
 type: report
 status: final
 handoff: HANDOFF-0079
@@ -15,7 +15,7 @@ period: 2026-12-03
 
 The fence now sees the session's base through the Hermes plugin `kgme-fence` (`kgme/hermes_plugin/`). The policy picks the regime from `base` and `live_cwd`. The integration branch `crew/HANDOFF-0079/integration` holds the tasks base-facts, tool-lists, plugin, regime, unpinned and install, at `6cd4c26`. This report was written by the crew's report task, which cannot read `~/.hermes` (AUDIT-0185). So every fact that needs Hermes running is an owned step for Michou below, not a value. Nothing here was measured against a live Hermes.
 
-**The id.** `AUDIT-0289` was the next free id in the main checkout when this task started. The main checkout's `docs/audit/` is outside the crew workspace. The highest id the tree cites is AUDIT-0284 (`kgme/hermes_fence_policy.py:286`), and this task's first review then wrote AUDIT-0289. So the number is shared with that review audit, and any later review cycle of this task takes the next one. `kgme review` numbers from the main checkout's files, which do not hold this unmerged report. So Michou renumbers at merge to the id free then (stakes 1 × edge 0.3 = 0.3, listed). He may also rename the file.
+**The id.** This report was first numbered `AUDIT-0289`, the next free id in the main checkout when the report task started. The report task's first review audit then also took AUDIT-0289, because `kgme review` numbers from the main checkout's files, which did not hold this unmerged report. AUDIT-0289 stays with that review audit. A follow-up task renumbered this report to `AUDIT-0373` on 2026-12-14, an id from the allocator of HANDOFF-0110 (`kgme review audit-id`), by ruling of the conductor. The file was not renamed.
 
 ## The lists as they landed
 
@@ -144,7 +144,7 @@ A follow-up for after the probes L2 and L3. The tier in question was the open pa
 
 | decision | stakes | edge | score | asked |
 |---|---|---|---|---|
-| The id is AUDIT-0289, the one free when the task started (shared with this task's first review audit), and Michou renumbers or renames the file at merge | 1 | 0.3 | 0.3 | no; listed |
+| The report was first numbered AUDIT-0289, which stays with the report task's first review audit; a follow-up task renumbered it to AUDIT-0373 on 2026-12-14, an id from the allocator of HANDOFF-0110, by ruling of the conductor, with no file rename | 1 | 0.3 | 0.3 | no; listed |
 | The build tasks' red runs are owned reproduction commands, not quoted lines, because their traces are outside this workspace | 2 | 0.2 | 0.4 | no |
 | L2 and L3 read the probe log keys `session_cwd` and `terminal_cwd` as AUDIT-0186 names them (P7, line 113); if the log spells them otherwise, the command prints `none` wrongly | 2 | 0.3 | 0.6 | no; listed |
 | L1 finds Hermes's interpreter from the shebang of `hermes`, and selects a profile by `HERMES_HOME` | 2 | 0.3 | 0.6 | no; listed |
