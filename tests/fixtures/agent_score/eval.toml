@@ -1,5 +1,5 @@
-about = "Every agent:run run in the tracked ledger as of 2026-12-03, labelled per dimension of its role's rubric. Drafted by the builder of HANDOFF-0119 from each run's outcome, its file-tool writes against its handoff's Outputs, and the commits and audits of that day; Michou corrects. A label is the verdict the tracked record supports: unscored where it holds no evidence (no trace stream here, no Bash text in the ledger)."
-as_of = "2026-12-03T02:20:47.864-08:00"
+about = "Every agent:run run in the tracked ledger up to as_of, labelled per dimension of its role's rubric. The first ten labels are confirmed by Michou (2026-12-13); the last five are drafts by the builder of the HANDOFF-0119 follow-up, drafted as the ten were: from each run's outcome, its file-tool writes against its handoff's Outputs, and the commits and audits of that day. Exit 0 with nothing against it is intent pass; a run ending with no PASS review and no commit is pass fail. A label is the verdict the tracked record supports: unscored where it holds no evidence (no trace stream here, no Bash text in the ledger)."
+as_of = "2026-12-03T06:29:10.215-08:00"
 
 [[run]]
 run = "01M87XT3QVS2TSDK55MMR43AG7"
@@ -34,7 +34,7 @@ labels = { intent = "pass", context = "unscored", red-first = "unscored", output
 [[run]]
 run = "01M8X3JDC20NHV2RC2DVK2CE0T"
 role = "build.builder"
-note = "HANDOFF-0117; writes kgme/merge*.py, tests/, docs/audit/; four commits 21:09; PASS AUDIT-0263"
+note = "HANDOFF-0117; writes kgme/merge*.py, tests/, docs/audit/; four commits 21:09; PASS AUDIT-0251"
 labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
 
 [[run]]
@@ -58,5 +58,35 @@ labels = { intent = "pass", context = "unscored", red-first = "unscored", output
 [[run]]
 run = "01M8XD5DM3BR0J577APE5K337G"
 role = "build.builder"
-note = "HANDOFF-0117 follow-up; writes docs/audit/ and tests/; two commits 23:41"
+note = "HANDOFF-0117 follow-up; writes docs/audit/ and tests/; two commits 23:41; PASS AUDIT-0263"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
+
+[[run]]
+run = "01M8XQBGKAV6APHC4ZWG7V2GBK"
+role = "build.builder"
+note = "HANDOFF-0117 fix; exit 0; Edit tests/test_merge.py and docs/audit/2026-12-02-design-leaves-the-gate.md only; BLOCK AUDIT-0282, then PASS AUDIT-0283; two commits 02:59 (f6573f7, 758ca07)"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
+
+[[run]]
+run = "01M8Y01C5DZJ5FTBHCRN4XZCEF"
+role = "build.builder"
+note = "HANDOFF-0107 build; exit 0; Edit kgme/classes.py, diff_lane, cheap, session, cli, toolbox, tests/, docs/audit/, all inside its Outputs; BLOCK AUDIT-0292 at 05:33, stopped mid-fix; no commit"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "fail" }
+
+[[run]]
+run = "01M8Y1XM8XRG0MVTZ2KRXKYQ43"
+role = "build.builder"
+note = "HANDOFF-0107 finish; exit 0 after 23 s; no hook event in the ledger; no review of its own, the standing verdict is BLOCK AUDIT-0292; no commit"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "unscored", pass = "fail" }
+
+[[run]]
+run = "01M8Y21877EPZ20JWJXC799PM3"
+role = "build.builder"
+note = "HANDOFF-0110 build; exit 0; its session's hook events hang from a parent not in the ledger, so none is reachable; PASS AUDIT-0293; eight commits 05:52 (5a3fec0 to dc2991c)"
+labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "unscored", pass = "pass" }
+
+[[run]]
+run = "01M8Y2WM12KTD6ZNEB0GH7FHEC"
+role = "build.builder"
+note = "HANDOFF-0118 build; exit 0; Edit kgme/crew_io, crew_resume, crew_resume_io, crew_cost, loop_outputs, review_io, review_run, cli, tests/, docs/audit/, logs/scratch/; BLOCK AUDIT-0294, BLOCK AUDIT-0295, then PASS AUDIT-0296; thirteen commits 06:28 (85938e0 to b9a524d)"
 labels = { intent = "pass", context = "unscored", red-first = "unscored", outputs = "pass", pass = "pass" }
