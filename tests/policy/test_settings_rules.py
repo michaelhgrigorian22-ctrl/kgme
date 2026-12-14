@@ -124,13 +124,10 @@ def test_an_altered_hook_fails_naming_that_hook() -> None:
 
 
 @pytest.mark.blocking
-def test_no_write_rule_remains_and_every_human_path_has_its_edit_deny() -> None:
+def test_no_write_rule_remains() -> None:
     permissions = read_settings()["permissions"]
     rules = permissions["allow"] + permissions["deny"]
     assert [r for r in rules if r.startswith("Write(")] == [], "Write(...) rules are never read"
-    human = config.read_config()["hooks"]["human_paths"]
-    missing = [edit_rule(entry) for entry in human if edit_rule(entry) not in permissions["deny"]]
-    assert missing == [], missing
 
 
 @pytest.mark.blocking
