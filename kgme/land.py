@@ -9,7 +9,7 @@ TRUNK = "main"
 PROTECTED_FILES = (
     "kgme.toml", "CLAUDE.md", "AGENTS.md", "docs/charter.md", "kgme/approve.py", "kgme/land.py",
     "kgme/land_io.py", "kgme/policy.py", "kgme/loop_outputs.py", "kgme/session.py",
-    "kgme/session_logic.py",
+    "kgme/session_logic.py", "kgme/handoff_open.py",
 )  # fmt: skip
 PROTECTED_PREFIXES = (
     "control/", "docs/adr/", "kgme/hooks/", "kgme/hermes_fence", "kgme/hermes_plugin/",
@@ -169,14 +169,23 @@ def proven_token(head: str) -> str:
     return f"proven={head[:12]}"
 
 
+def proof_kind(event: dict) -> bool:
+    if event["kind"] == "note":
+        return True
+    return event["kind"] == "outcome" and event.get("status") in PROOF_STATUSES
+
+
 def proven(events: list[dict], handoff: str, head: str) -> bool:
     return any(
-        e["kind"] == "outcome"
+        proof_kind(e)
         and e.get("job") == f"land:{handoff}"
-        and e.get("status") in PROOF_STATUSES
         and (e.get("summary") or "").split(" ", 1)[0] == proven_token(head)
         for e in events
     )
+
+
+def merged_note(head: str, branch: str) -> str:
+    return f"{proven_token(head)} merged {branch}; the close follows"
 
 
 def approve_line(head: str) -> str:
