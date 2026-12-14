@@ -247,6 +247,15 @@ def build_commit_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def build_status_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kgme status", description="What is true now, from the ledger and the handoffs."
+    )
+    parser.add_argument("--base", help="the checkout to read (default: this one)")
+    parser.add_argument("--write", action="store_true", help="replace docs/STATUS.md's body")
+    return parser
+
+
 def add_agent(subcommands: argparse._SubParsersAction) -> None:
     """`kgme agent list|show|new|run` (HANDOFF-0071): the role registry."""
     agent = subcommands.add_parser("agent", help="the role registry: list, show, new, run (0071)")
