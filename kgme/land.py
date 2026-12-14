@@ -1,0 +1,212 @@
+import hashlib
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from kgme import review
+
+TRUNK = "main"
+PROTECTED_FILES = (
+    "kgme.toml", "CLAUDE.md", "AGENTS.md", "docs/charter.md", "kgme/approve.py", "kgme/land.py",
+    "kgme/land_io.py", "kgme/policy.py", "kgme/loop_outputs.py", "kgme/session.py",
+    "kgme/session_logic.py",
+)  # fmt: skip
+PROTECTED_PREFIXES = (
+    "control/", "docs/adr/", "kgme/hooks/", "kgme/hermes_fence", "kgme/hermes_plugin/",
+    ".claude/", ".codex/",
+)  # fmt: skip
+REVIEWER = re.compile(r"\breviewer=(?P<model>\S+)")
+INDEX_LINE = re.compile(
+    r"^index (?P<a>[0-9a-f]{40})\.\.(?P<b>[0-9a-f]{40})(?P<rest>[^\n]*)$", re.MULTILINE
+)
+ABBREVIATIONS = (*range(7, 17), 40)
+SHA_CHARS = 16
+
+
+@dataclass(frozen=True)
+class Pass:
+    unit: str
+    sha: str
+    reviewer: str
+    builder: str
+    audit: str
+    reason: str
+
+
+def fold(path: str) -> str:
+    return path.casefold()
+
+
+def protected(changed: list[str]) -> list[str]:
+    files = {fold(p) for p in PROTECTED_FILES}
+    prefixes = tuple(fold(p) for p in PROTECTED_PREFIXES)
+    return sorted(p for p in set(changed) if fold(p) in files or fold(p).startswith(prefixes))
+
+
+def clashes(local: list[str], changed: list[str]) -> list[str]:
+    here = {fold(p) for p in local}
+    return sorted(p for p in set(changed) if fold(p) in here)
+
+
+def patch_shas(full: str) -> tuple[str, ...]:
+    def shortened(size: int) -> str:
+        return INDEX_LINE.sub(lambda m: f"index {m['a'][:size]}..{m['b'][:size]}{m['rest']}", full)
+
+    texts = (shortened(size) for size in ABBREVIATIONS)
+    digests = (hashlib.sha256(t.encode("utf-8")).hexdigest()[:SHA_CHARS] for t in texts)
+    return tuple(dict.fromkeys(digests))
+
+
+def review_jobs(events: list[dict]) -> dict[str, list[dict]]:
+    jobs: dict[str, list[dict]] = {}
+    for event in sorted(events, key=lambda e: e["id"]):
+        job = event.get("job") or ""
+        if job.startswith("review:"):
+            jobs.setdefault(job.removeprefix("review:"), []).append(event)
+    return jobs
+
+
+def is_pass(event: dict) -> bool:
+    summary = event.get("summary") or ""
+    return (
+        event["kind"] == "outcome"
+        and event.get("status") == "ok"
+        and not (event.get("key") or "").startswith("loop:")
+        and " PASS sha=" in summary
+    )
+
+
+def green_before(history: list[dict], intent_id: str) -> bool:
+    earlier = [e for e in history if e["id"] < intent_id]
+    starts = [e["id"] for e in earlier if e["kind"] == "intent"]
+    start = starts[-1] if starts else ""
+    gates = [
+        e
+        for e in earlier
+        if e["id"] > start and e["kind"] == "note" and (e.get("key") or "").startswith("gate:")
+    ]
+    summary = f"{gates[-1].get('summary') or ''} " if gates else ""
+    return (
+        " gate green " in summary
+        and review.TREE_TOKEN.search(summary) is not None
+        and review.CHECK_TOKEN.search(summary) is None
+    )
+
+
+def same_model(reviewer: str, builder: str) -> bool:
+    a, b = reviewer.casefold(), builder.casefold()
+    return a in b or b in a
+
+
+def pass_reason(intent: dict | None, reviewer: str, builder: str, green: bool, unit: str) -> str:
+    if intent is None:
+        return "its review intent is not on record"
+    if not reviewer:
+        return "its reviewer is not named"
+    if not builder:
+        return f"the builder model of {unit} is unknown"
+    if same_model(reviewer, builder):
+        return f"the reviewer {reviewer} is the builder {builder}"
+    if not green:
+        return "no green gate before it"
+    return ""
+
+
+def passes(events: list[dict], builders: dict[str, str]) -> list[Pass]:
+    found: list[Pass] = []
+    for unit, history in review_jobs(events).items():
+        by_id = {e["id"]: e for e in history}
+        for event in filter(is_pass, history):
+            summary = event.get("summary") or ""
+            sha = review.SHA_TOKEN.search(summary)
+            audit = review.AUDIT_TOKEN.search(summary)
+            intent = by_id.get(event.get("ref") or "")
+            named = REVIEWER.search((intent or {}).get("summary") or "")
+            reviewer = named["model"] if named else ""
+            builder = builders.get(unit, "")
+            green = intent is not None and green_before(history, intent["id"])
+            reason = pass_reason(intent, reviewer, builder, green, unit)
+            found.append(
+                Pass(unit, sha["sha"][:SHA_CHARS] if sha else "", reviewer, builder,
+                     audit["audit"] if audit else "", reason)
+            )  # fmt: skip
+    return found
+
+
+def cover(
+    count: int, hashes_of: Callable[[int, int], tuple[str, ...]], found: list[Pass]
+) -> tuple[list[Pass] | None, int, list[Pass]]:
+    valid = {p.sha: p for p in found if not p.reason and p.sha}
+    invalid = {p.sha: p for p in found if p.reason and p.sha}
+    best: dict[int, list[Pass]] = {0: []}
+    near: list[Pass] = []
+    for end in range(1, count + 1):
+        for start in sorted(best):
+            if end in best:
+                break
+            for digest in hashes_of(start, end):
+                if digest in valid:
+                    best[end] = [*best[start], valid[digest]]
+                    break
+                if digest in invalid and invalid[digest] not in near:
+                    near.append(invalid[digest])
+    return best.get(count), max(best), near
+
+
+def uncovered(near: list[Pass], start: str, head: str) -> str:
+    if near:
+        first = near[0]
+        return f"the PASS {first.sha} of {first.unit} does not count: {first.reason}"
+    return f"no PASS on record covers the diff from {start[:12]} to {head[:12]}"
+
+
+def owned(found: list[Pass], handoff: str) -> list[Pass]:
+    return [p for p in found if p.unit == handoff or p.unit.startswith(f"{handoff}:")]
+
+
+def proven_token(head: str) -> str:
+    return f"proven={head[:12]}"
+
+
+def proven(events: list[dict], handoff: str, head: str) -> bool:
+    return any(
+        e["kind"] == "outcome"
+        and e.get("job") == f"land:{handoff}"
+        and proven_token(head) in (e.get("summary") or "").split()
+        for e in events
+    )
+
+
+def approve_line(head: str) -> str:
+    return f"kgme approve --what code --sha {head}"
+
+
+def approve_note(branch: str, integration: str) -> str:
+    if branch == integration:
+        return ""
+    return f"; kgme approve takes only the head of {integration} once the crew awaits approval"
+
+
+def audits_of(events: list[dict], units: set[str]) -> list[str]:
+    found: list[str] = []
+    for unit, history in review_jobs(events).items():
+        if unit not in units:
+            continue
+        for event in history:
+            audit = review.AUDIT_TOKEN.search(event.get("summary") or "")
+            if event["kind"] == "outcome" and audit and audit["audit"] not in found:
+                found.append(audit["audit"])
+    return found
+
+
+def closed_text(text: str, completed: str, report: str) -> str | None:
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None
+    for index, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return None
+        if line.rstrip() == "status: open":
+            done = ["status: done", f"completed: {completed}", f"report: {report}"]
+            return "\n".join([*lines[:index], *done, *lines[index + 1 :]])
+    return None
