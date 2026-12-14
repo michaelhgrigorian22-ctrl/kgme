@@ -21,6 +21,7 @@ INDEX_LINE = re.compile(
 )
 ABBREVIATIONS = (*range(7, 17), 40)
 SHA_CHARS = 16
+PROOF_STATUSES = ("refused", "error")
 
 
 @dataclass(frozen=True)
@@ -172,7 +173,8 @@ def proven(events: list[dict], handoff: str, head: str) -> bool:
     return any(
         e["kind"] == "outcome"
         and e.get("job") == f"land:{handoff}"
-        and proven_token(head) in (e.get("summary") or "").split()
+        and e.get("status") in PROOF_STATUSES
+        and (e.get("summary") or "").split(" ", 1)[0] == proven_token(head)
         for e in events
     )
 
