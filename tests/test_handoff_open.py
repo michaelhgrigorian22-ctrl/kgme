@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from kgme import cli, commit_io, config, events, handoff_open, ledger
+from kgme import approve, cli, commit_io, conductor, config, events, handoff_open, ledger
 from kgme.cli_parser import build_handoff_parser
 
 pytestmark = pytest.mark.blocking
@@ -67,6 +67,8 @@ def make_settings() -> dict:
 def fx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fixture:
     for name, value in GIT_ENV.items():
         monkeypatch.setenv(name, value)
+    for name in (*approve.AGENT_MARKERS, conductor.ENV):
+        monkeypatch.delenv(name, raising=False)
     origin, main = tmp_path / "origin.git", tmp_path / "brain"
     git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(origin))
     main.mkdir()
@@ -215,3 +217,117 @@ def test_the_summary_holds_his_words_unchanged() -> None:
     assert handoff_open.word_problem(WORDS, HANDOFF) == ""
     summary = handoff_open.opened_summary(HANDOFF, WORDS)
     assert events.clip(events.redact(summary)) == summary and summary.endswith(WORDS)
+
+
+def test_any_exception_after_the_move_puts_the_file_back(fx: Fixture, capsys) -> None:
+    def broken(repo: Path) -> tuple[int, list[str]]:
+        assert (repo / OPENED).exists()
+        raise RuntimeError("the lint died")
+
+    before = snapshot(fx)
+    code, out = open_now(fx, capsys, lint=broken)
+    assert code == 1, out
+    assert "the lint died" in out
+    assert snapshot(fx) == before
+    assert not (fx.main / OPENED).exists()
+    assert recorded(fx)[-1]["status"] == "error"
+
+
+@pytest.mark.parametrize("killed", ["moved", "written", "added"])
+def test_a_staged_move_left_by_a_killed_run_is_restored(fx: Fixture, capsys, killed: str) -> None:
+    git(fx.main, "mv", "--", PROPOSED, OPENED)
+    if killed != "moved":
+        write(fx.main, OPENED, handoff_open.opened_text(TOY) or "")
+    if killed == "added":
+        git(fx.main, "add", "--", OPENED)
+    before = git(fx.main, "rev-parse", "HEAD")
+    code, out = open_now(fx, capsys)
+    assert code == 0, out
+    assert git(fx.main, "rev-parse", "HEAD~1") == before
+    changed = git(fx.main, "show", "--name-status", "--no-renames", "--format=", "HEAD")
+    assert sorted(changed.split("\n")) == [f"A\t{OPENED}", f"D\t{PROPOSED}"]
+    text = (fx.main / OPENED).read_text()
+    assert "from: michou\n" in text and "status: open\n" in text
+    assert git(fx.main, "status", "--porcelain", "--", "docs") == ""
+
+
+@pytest.mark.parametrize("staged", [True, False])
+def test_a_move_made_by_hand_is_never_touched(fx: Fixture, capsys, staged: bool) -> None:
+    git(fx.main, "mv", "--", PROPOSED, OPENED)
+    edited = TOY.replace("status: proposed\n", "status: open\n", 1) + "\nHis own line.\n"
+    write(fx.main, OPENED, edited)
+    if staged:
+        git(fx.main, "add", "--", OPENED)
+    status = git(fx.main, "status", "--porcelain", "--untracked-files=all", "--", "docs")
+    head = git(fx.main, "rev-parse", "HEAD")
+    code, out = open_now(fx, capsys)
+    assert code == 2, out
+    assert OPENED in out
+    assert (fx.main / OPENED).read_text() == edited
+    assert not (fx.main / PROPOSED).exists()
+    assert git(fx.main, "status", "--porcelain", "--untracked-files=all", "--", "docs") == status
+    assert git(fx.main, "rev-parse", "HEAD") == head
+    assert recorded(fx)[-1]["status"] == "refused"
+
+
+def test_a_proposal_that_is_not_utf8_is_refused(fx: Fixture, capsys) -> None:
+    (fx.main / PROPOSED).write_bytes(TOY.encode("utf-8") + b"\xff\xfe broken\n")
+    git(fx.main, "commit", "--quiet", "--all", "--message", "bytes")
+    before = snapshot(fx)
+    code, out = open_now(fx, capsys)
+    assert code == 2, out
+    assert "UTF-8" in out
+    assert snapshot(fx) == before
+    assert recorded(fx)[-1]["status"] == "refused"
+
+
+def test_an_over_long_id_is_refused_and_every_summary_is_clipped(fx: Fixture, capsys) -> None:
+    before = snapshot(fx)
+    code, out = open_now(fx, capsys, handoff="HANDOFF-" + "9" * 600)
+    assert code == 2, out
+    assert snapshot(fx) == before
+    found = recorded(fx)
+    assert [e["kind"] for e in found] == ["intent", "outcome"]
+    assert found[-1]["status"] == "refused"
+    assert all(len(e["summary"]) <= events.MAX_SUMMARY_CHARS for e in found)
+
+
+def test_the_intent_carries_the_conductor_mark(
+    fx: Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(conductor.ENV, "hermes")
+    code, out = open_now(fx, capsys)
+    assert code == 0, out
+    found = recorded(fx)
+    assert found[0]["kind"] == "intent"
+    assert found[0]["summary"].endswith(conductor.mark("hermes"))
+    assert WORDS in found[-1]["summary"]
+
+
+@pytest.mark.parametrize("marker", [m for m in approve.AGENT_MARKERS if m != conductor.ENV])
+def test_a_builder_session_is_refused(
+    fx: Fixture, capsys, monkeypatch: pytest.MonkeyPatch, marker: str
+) -> None:
+    monkeypatch.setenv(marker, "1")
+    before = snapshot(fx)
+    code, out = open_now(fx, capsys)
+    assert code == 2, out
+    assert marker in out
+    assert snapshot(fx) == before
+    assert recorded(fx)[-1]["status"] == "refused"
+
+
+@pytest.mark.parametrize("case", ["branch", "upstream", "destination"])
+def test_a_loud_checkout_or_a_taken_destination_is_refused(fx: Fixture, capsys, case: str) -> None:
+    if case == "branch":
+        git(fx.main, "checkout", "--quiet", "-b", "elsewhere")
+    elif case == "upstream":
+        git(fx.main, "branch", "--unset-upstream")
+    else:
+        write(fx.main, OPENED, "taken\n")
+    before = snapshot(fx)
+    code, out = open_now(fx, capsys)
+    assert code == 2, out
+    assert snapshot(fx) == before
+    assert (fx.main / PROPOSED).read_text() == TOY
+    assert recorded(fx)[-1]["status"] == "refused"
