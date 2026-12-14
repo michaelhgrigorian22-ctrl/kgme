@@ -17,6 +17,7 @@ workspace agree (HANDOFF-0054): nothing this machine's runs created counts.
 """
 
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 from kgme import coherence, config
@@ -103,6 +104,34 @@ def read_commit_notes(
     base = repo_root.resolve()
     kept = [p for p in found if p.resolve() in index or base not in p.resolve().parents]
     return read_texts(kept, repo_root), len(found) - len(kept)
+
+
+def read_skills(base: Path, index: bool = True) -> list[tuple[str, str]]:
+    folder = base / "skills"
+    if not folder.is_dir():
+        return []
+    found = sorted(folder.rglob("*.md"))
+    listed = read_index(base) if index else None
+    if listed is not None:
+        found = [path for path in found if path.resolve() in listed]
+    return read_texts(found, base)
+
+
+def read_skill_created(base: Path) -> dict[str, datetime]:
+    if not base.is_dir():
+        return {}
+    command = ["git", "-c", "core.quotepath=off", "log", "--no-renames", "--diff-filter=A"]
+    command += ["--format=%x00%cI", "--name-only", "--", "skills"]
+    done = subprocess.run(command, cwd=base, capture_output=True, check=False)
+    if done.returncode != 0:
+        return {}
+    found: dict[str, datetime] = {}
+    for block in done.stdout.decode().split("\0")[1:]:
+        stamp, *names = block.strip().splitlines()
+        for name in names:
+            if name:
+                found[name] = datetime.fromisoformat(stamp)
+    return found
 
 
 def with_folders(names: list[str]) -> frozenset[str]:

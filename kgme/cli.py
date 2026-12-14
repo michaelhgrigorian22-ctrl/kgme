@@ -31,6 +31,7 @@ writes each profile's `plugins/kgme-fence/` and runs `hermes … plugins enable`
 import argparse
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from kgme.cli_parser import build_parser  # noqa: F401 - the parser lives beside, unchanged
@@ -43,6 +44,10 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["fence"]:
         return run_fence(argv[1:])
+    if argv[:1] == ["commit"]:
+        return run_commit(argv[1:])
+    if argv[:1] == ["status"]:
+        return run_status(argv[1:])
     args = build_parser().parse_args(argv)
     if args.command == "lint":
         return run_lint(args)
@@ -115,6 +120,7 @@ def run_lint(args: argparse.Namespace) -> int:
     skipped = 0
     try:
         tracks = lint.read_tracks(settings)
+        caps = lint.read_caps(settings)
         if args.all:
             notes = vault.read_notes(roots, exempt, skip_dirs, base)
         else:
@@ -122,7 +128,12 @@ def run_lint(args: argparse.Namespace) -> int:
     except (FileNotFoundError, ValueError) as error:
         print(f"kgme lint: {error}", file=sys.stderr)
         return 2
-    findings = lint.lint_files(notes, tracks)
+    findings = lint.lint_files(notes, tracks) + lint.check_caps(notes, caps)
+    if not args.root:
+        skills = vault.read_skills(base, index=not args.all)
+        created = vault.read_skill_created(base)
+        now = datetime.now(UTC)
+        findings += lint.check_caps(skills, caps, created, now)
     if not args.root and (base / "CLAUDE.md").is_file():
         from datetime import date
 
@@ -146,6 +157,8 @@ def run_lint(args: argparse.Namespace) -> int:
 
         findings += roles_io.read_findings(base, settings, index=not args.all)
     for finding in findings:
+        if args.quiet and finding.cls != "blocking":
+            continue
         if finding.cls != "cosmetic" or args.include_cosmetic:
             print(finding.line())
     tally = lint.counts(findings)
@@ -440,6 +453,25 @@ def run_fence(argv: list[str]) -> int:
 
     args = build_fence_parser().parse_args(argv)
     return hermes_fence_install.run_fence(args.action, getattr(args, "profile", None))
+
+
+def run_commit(argv: list[str]) -> int:
+    from kgme import commit_io, config, paths
+    from kgme.cli_parser import build_commit_parser
+
+    args = build_commit_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    message = None if args.check else args.message
+    return commit_io.run_commit(base, config.read_config(), args.paths, message)
+
+
+def run_status(argv: list[str]) -> int:
+    from kgme import config, paths, status
+    from kgme.cli_parser import build_status_parser
+
+    args = build_status_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return status.run_status(base, config.read_config(), args.write)
 
 
 def run_skills(args: argparse.Namespace) -> int:

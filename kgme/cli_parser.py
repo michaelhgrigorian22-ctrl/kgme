@@ -13,13 +13,15 @@ CLASSES = ("blocking", "transient", "cosmetic", "advisory")
 # `kgme fence` has its own parser, which `kgme.cli.main` dispatches first; the main parser's
 # subcommand set is pinned by `tests/test_smoke.py`.
 FENCE_EPILOG = "also: kgme fence status|install|upgrade-wrapper (HANDOFF-0079)"
+COMMIT_EPILOG = "kgme commit --check|-m MESSAGE PATH... (HANDOFF-0102)"
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Declare every subcommand so `kgme --help` is the map of Phase 1."""
     parser = argparse.ArgumentParser(
-        prog="kgme", description="Kuang Grade Mark Eleven.", epilog=FENCE_EPILOG
-    )
+        prog="kgme", description="Kuang Grade Mark Eleven.",
+        epilog=f"{FENCE_EPILOG}; {COMMIT_EPILOG}",
+    )  # fmt: skip
     subcommands = parser.add_subparsers(dest="command", required=True)
     brief_parser = subcommands.add_parser(
         "brief", help="Loop 0: write the day's brief from the vault"
@@ -110,6 +112,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lint_parser.add_argument(
         "--all", action="store_true", help="walk the working tree, untracked files included"
+    )
+    lint_parser.add_argument(
+        "--quiet", action="store_true", help="print the blocking lines and the summary only"
     )
     review_parser = subcommands.add_parser("review", help="run the review loop on the staged diff")
     review_parser.add_argument("--handoff", help="the handoff id under review, e.g. HANDOFF-0029")
@@ -228,6 +233,27 @@ def build_fence_parser() -> argparse.ArgumentParser:
     install.add_argument("--profile", help="only this profile")
     actions.add_parser("upgrade-wrapper", help="Michou's: the hook script rewritten in place")
     return fence
+
+
+def build_commit_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kgme commit", description="A binary-checked commit of the conductor's documents."
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="print PASS or BLOCK; commit nothing")
+    mode.add_argument("-m", "--message", help="`<area>: <what>`; commit the paths on PASS")
+    parser.add_argument("--base", help="the checkout to commit in (default: this one)")
+    parser.add_argument("paths", nargs="+", help="the files to commit, by literal pathspec")
+    return parser
+
+
+def build_status_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kgme status", description="What is true now, from the ledger and the handoffs."
+    )
+    parser.add_argument("--base", help="the checkout to read (default: this one)")
+    parser.add_argument("--write", action="store_true", help="replace docs/STATUS.md's body")
+    return parser
 
 
 def add_agent(subcommands: argparse._SubParsersAction) -> None:

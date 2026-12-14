@@ -160,6 +160,23 @@ def test_f4_michous_own_kgme_acts_stay_refused(home: Path, command: str) -> None
     assert not run(home, command).allow
 
 
+@pytest.mark.blocking
+def test_kgme_commit_passes_the_fence_while_git_writes_stay_refused(home: Path) -> None:
+    brain = home / "KGME/brain"
+    trusted = str(brain / ".venv/bin/kgme")
+    proposal = brain / "docs/handoff/proposed/2026-12-13-x.md"
+    for command in (f"kgme commit --check {proposal}",
+                    f"kgme commit -m 'handoff: propose x' {proposal}"):  # fmt: skip
+        v = inside(home, command)
+        assert v.allow, (command, v.reason)
+        words = shlex.split(v.args["command"])
+        assert words[words.index(trusted) + 1] == "commit", command
+    for command in (f"git commit -m x {proposal}", f"git add {proposal}", "git add -A",
+                    f"git commit --only {proposal} -m x"):  # fmt: skip
+        assert not inside(home, command).allow, command
+        assert not run(home, command).allow, command
+
+
 # --- F6: effects apart from policy -----------------------------------------------------------
 
 
