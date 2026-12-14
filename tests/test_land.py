@@ -1,10 +1,12 @@
+import fcntl
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from kgme import events, land, land_io, ledger, review, review_io, workspace
+from kgme import events, land, land_io, ledger, merge_rules, review, review_io, workspace
 from kgme.cli_parser import build_land_parser
 
 pytestmark = pytest.mark.blocking
@@ -235,7 +237,7 @@ def test_a_commit_no_review_covers_is_refused(fx: Fixture, capsys) -> None:
     "rel",
     ["kgme.toml", "CLAUDE.md", "AGENTS.md", "docs/charter.md", "docs/adr/ADR-099-x.md",
      "control/hooks/x.sh", "kgme/hooks/guard.py", "kgme/hermes_fence_policy.py",
-     "kgme/approve.py", "kgme/land.py", "kgme/land_io.py", "Kgme.TOML"],
+     "kgme/approve.py", "kgme/land.py", "kgme/land_io.py", "kgme/handoff_open.py", "Kgme.TOML"],
 )  # fmt: skip
 def test_the_protected_set(rel: str) -> None:
     assert land.protected([rel, "kgme/tool.py"]) == [rel]
@@ -356,3 +358,101 @@ def test_a_proof_planted_through_the_branch_argument_files_nothing(fx: Fixture, 
     assert (fx.main / HANDOFF_REL).exists()
     assert fx.tree.exists()
     assert "AUDIT-0001" not in git(fx.main, "ls-files", "docs/audit")
+
+
+def test_a_held_merge_lock_lands_nothing(
+    fx: Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    monkeypatch.setattr(land_io, "LOCK_WAIT", 0)
+    before = state(fx)
+    held = os.open(merge_rules.read_merge_lock(fx.main), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        code, out = land_now(fx, capsys)
+    finally:
+        os.close(held)
+    assert code == 2, out
+    assert "merge lock" in out
+    assert state(fx) == before
+    again, said = land_now(fx, capsys)
+    assert again == 0, said
+
+
+def test_a_run_killed_after_its_merge_commit_is_closed_by_the_next(
+    fx: Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    real = land_io.write_close
+
+    def killed(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(land_io, "write_close", killed)
+    with pytest.raises(KeyboardInterrupt):
+        land_now(fx, capsys)
+    assert "VALUE = 1" in git(fx.main, "show", "HEAD:kgme/tool.py")
+    monkeypatch.setattr(land_io, "write_close", real)
+    code, out = land_now(fx, capsys)
+    assert code == 0, out
+    assert "already landed" in out
+    assert (fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name).exists()
+    assert "AUDIT-0001" in git(fx.main, "ls-files", "docs/audit")
+
+
+def test_a_finished_landing_retires_its_proof(fx: Fixture, capsys) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    code, out = land_now(fx, capsys)
+    assert code == 0, out
+    head = git(fx.main, "rev-parse", "HEAD")
+    again, said = land_now(fx, capsys)
+    assert again == 0, said
+    assert f"nothing of {HANDOFF} left to file" in said
+    assert git(fx.main, "rev-parse", "HEAD") == head
+
+
+def test_a_wait_for_the_merge_lock_is_said(
+    fx: Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    monkeypatch.setattr(land_io, "LOCK_WAIT", 0)
+    held = os.open(merge_rules.read_merge_lock(fx.main), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        code, out = land_now(fx, capsys)
+    finally:
+        os.close(held)
+    assert code == 2, out
+    assert "waiting for the merge lock" in out
+
+
+def test_a_merge_that_times_out_is_aborted(
+    fx: Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    before = state(fx)
+    real = land_io.run_git
+
+    def slow(args: list[str], repo: Path, **more):
+        done = real(args, repo, **more)
+        if args[:2] == ["merge", "--no-ff"]:
+            raise subprocess.TimeoutExpired(["git", *args], 1)
+        return done
+
+    monkeypatch.setattr(land_io, "run_git", slow)
+    code, out = land_now(fx, capsys)
+    assert code == 1, out
+    assert "the merge was aborted" in out
+    assert state(fx) == before
+    assert git(fx.main, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False) == ""
+
+
+def test_a_handoff_whose_report_is_missing_stays_open(fx: Fixture, capsys) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    (fx.main / "docs" / "audit" / "AUDIT-0001-review-handoff-0900-build-cycle-1.md").unlink()
+    code, out = land_now(fx, capsys)
+    assert code == 0, out
+    assert f"{HANDOFF} stays open" in out
+    assert (fx.main / HANDOFF_REL).exists()
+    assert "status: open" in (fx.main / HANDOFF_REL).read_text()
+    assert not (fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name).exists()
