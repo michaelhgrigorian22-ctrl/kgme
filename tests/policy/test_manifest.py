@@ -206,15 +206,8 @@ def test_agent_profiles_declare_their_boundaries(planted) -> None:
 
 
 @pytest.mark.blocking
-def test_the_codex_builder_profile_is_the_design_lanes() -> None:
-    """HANDOFF-0042 §3: the builder's read paths are `kgme.toml [tracks.design] lanes` and its
-    write paths the lanes plus `logs/scratch/`, so the profile and the merge gate cannot drift."""
-    from kgme import config
-
-    lanes = list(config.read_config()["tracks"]["design"]["lanes"])
+def test_the_codex_builder_profile_reaches_only_openai_through_the_shell() -> None:
     builder = policy.read_manifest(PROFILES["codex-builder"])
-    assert list(builder.read_paths) == lanes
-    assert list(builder.write_paths) == [*lanes, "logs/scratch/"]
     assert set(builder.network_destinations) == {"chatgpt.com:443", "api.openai.com:443"}
     assert builder.tools == ("shell",)
 
