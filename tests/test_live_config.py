@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from kgme import classes, lint, paths, policy, toolbox, vault
+from kgme import classes, cli, coherence, config, lint, paths, policy, toolbox, vault
 
 ROOT = paths.root()
+COMPLETED = "coherence-completed"
 LIVE = ROOT / "kgme.toml"
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "config.toml"
 SETTINGS_FILE = ROOT / ".claude" / "settings.json"
@@ -180,6 +181,27 @@ def test_the_real_vault_and_docs_carry_no_blocking_finding() -> None:
     blocking = [f.line() for f in findings if f.cls == "blocking"]
     assert blocking == [], "\n".join(blocking)
     assert len(notes) > 50
+
+
+@pytest.fixture
+def live_settings(monkeypatch: pytest.MonkeyPatch) -> dict:
+    monkeypatch.setattr(config, "config_path", lambda: LIVE)
+    return config.read_config()
+
+
+@pytest.mark.blocking
+def test_kgme_lint_passes_on_the_real_tree_under_the_live_file(live_settings: dict) -> None:
+    assert live_settings == read_toml(LIVE)
+    assert cli.main(["lint"]) == 0
+
+
+@pytest.mark.advisory
+def test_the_whole_tree_is_coherent(live_settings: dict) -> None:
+    """Review cycle 1 F6: the full scope, open handoffs included, with no exclusion."""
+    found = coherence.check_tree(*vault.read_coherence_inputs(ROOT))
+    assert [f.line() for f in found if f.rule != COMPLETED] == []
+    # `completed:` against the PASS review is advisory by design: history differs (HANDOFF-0060 §4)
+    assert {f.cls for f in found if f.rule == COMPLETED} <= {"advisory"}
 
 
 @pytest.mark.blocking
