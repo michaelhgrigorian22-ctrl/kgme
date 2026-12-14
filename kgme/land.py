@@ -22,6 +22,10 @@ INDEX_LINE = re.compile(
 ABBREVIATIONS = (*range(7, 17), 40)
 SHA_CHARS = 16
 PROOF_STATUSES = ("refused", "error")
+LOOP_ACTOR = "kgme.loop"
+LOOP_START = re.compile(r"\bloop (?P<unit>\S+) level=\S+ model=(?P<model>\S*)")
+UNKNOWN = "?"
+NOT_BUILT = ("plan", "integration")
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,48 @@ class Pass:
     builder: str
     audit: str
     reason: str
+
+
+def started_models(events: list[dict]) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    for event in events:
+        job = event.get("job") or ""
+        if (
+            event["kind"] != "intent"
+            or event.get("actor") != LOOP_ACTOR
+            or not (event.get("key") or "").startswith("loop:")
+            or not job.startswith("review:")
+        ):
+            continue
+        unit = job.removeprefix("review:")
+        named = LOOP_START.search(event.get("summary") or "")
+        model = named["model"] if named and named["unit"] == unit else ""
+        found.setdefault(unit, []).append(model or UNKNOWN)
+    return found
+
+
+def built_units(unit: str, known: set[str]) -> list[str]:
+    handoff, _, task = unit.partition(":")
+    if task != "integration":
+        return [unit]
+    return sorted(
+        u for u in known
+        if u.startswith(f"{handoff}:") and u.partition(":")[2] not in NOT_BUILT
+    )  # fmt: skip
+
+
+def builders(events: list[dict], recorded: dict[str, str]) -> dict[str, tuple[str, ...]]:
+    started = started_models(events)
+    known = set(started) | set(recorded)
+    found: dict[str, tuple[str, ...]] = {}
+    for unit in set(review_jobs(events)) | known:
+        models = [
+            m
+            for u in built_units(unit, known)
+            for m in [*started.get(u, []), *([recorded[u]] if recorded.get(u) else [])]
+        ]
+        found[unit] = tuple(dict.fromkeys(models))
+    return found
 
 
 def fold(path: str) -> str:
@@ -99,21 +145,24 @@ def same_model(reviewer: str, builder: str) -> bool:
     return a in b or b in a
 
 
-def pass_reason(intent: dict | None, reviewer: str, builder: str, green: bool, unit: str) -> str:
+def pass_reason(
+    intent: dict | None, reviewer: str, built: tuple[str, ...], green: bool, unit: str
+) -> str:
     if intent is None:
         return "its review intent is not on record"
     if not reviewer:
         return "its reviewer is not named"
-    if not builder:
+    if not built or UNKNOWN in built:
         return f"the builder model of {unit} is unknown"
-    if same_model(reviewer, builder):
-        return f"the reviewer {reviewer} is the builder {builder}"
+    same = [b for b in built if same_model(reviewer, b)]
+    if same:
+        return f"the reviewer {reviewer} is the builder {same[0]}"
     if not green:
         return "no green gate before it"
     return ""
 
 
-def passes(events: list[dict], builders: dict[str, str]) -> list[Pass]:
+def passes(events: list[dict], builders: dict[str, tuple[str, ...]]) -> list[Pass]:
     found: list[Pass] = []
     for unit, history in review_jobs(events).items():
         by_id = {e["id"]: e for e in history}
@@ -124,11 +173,11 @@ def passes(events: list[dict], builders: dict[str, str]) -> list[Pass]:
             intent = by_id.get(event.get("ref") or "")
             named = REVIEWER.search((intent or {}).get("summary") or "")
             reviewer = named["model"] if named else ""
-            builder = builders.get(unit, "")
+            built = builders.get(unit, ())
             green = intent is not None and green_before(history, intent["id"])
-            reason = pass_reason(intent, reviewer, builder, green, unit)
+            reason = pass_reason(intent, reviewer, built, green, unit)
             found.append(
-                Pass(unit, sha["sha"][:SHA_CHARS] if sha else "", reviewer, builder,
+                Pass(unit, sha["sha"][:SHA_CHARS] if sha else "", reviewer, ",".join(built),
                      audit["audit"] if audit else "", reason)
             )  # fmt: skip
     return found
