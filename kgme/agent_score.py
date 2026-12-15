@@ -1,6 +1,6 @@
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import PurePosixPath
 
@@ -28,6 +28,10 @@ TASK_START = re.compile(r"task:[^:]+:start")
 NO_TRACE = "no trace-stream line up to this run's end: logs/trace is untracked and not here"
 NO_SESSION = "no hook event of the run is in the ledger and the trace stream is not here"
 NO_BASH_TEXT = "Bash calls whose text is not in the ledger"
+UNIT = re.compile(r"\b(HANDOFF-\d{4})(?::([a-z0-9][a-z0-9-]*))?")
+CLIPPED = "…"
+NO_COMMIT = "unscored, the record holds no commit of this run (Bash text is not in the ledger)"
+COMMITS = "the unit's crew integration note after the run's intent and before a later run"
 Dimensions = list[tuple[str, bool]]
 Check = tuple[str, tuple[str, ...], str]
 
@@ -43,6 +47,10 @@ class Trace:
     exit: int | None
     seconds: float | None
     stream_live: bool
+    end: str = ""
+    clipped: bool = False
+    unit: str = ""
+    joined: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -58,6 +66,9 @@ class Facts:
     session_seen: bool
     bash: tuple[str, ...]
     merges: tuple[str, ...]
+    read_ids: tuple[str, ...] = ()
+    write_ids: tuple[str, ...] = ()
+    commits: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -125,6 +136,83 @@ def build_trace(ledger_events: list[dict], trace_events: list[dict], intent: dic
         exit=int(code.group(1)) if code else None,
         seconds=seconds_between(intent["ts"], outcome["ts"]) if outcome else None,
         stream_live=live,
+        end=end,
+    )
+
+
+def unit_of(task: str, handoff: str | None) -> tuple[str, str] | None:
+    found = [(m.group(1), m.group(2) or "") for m in UNIT.finditer(task)]
+    named = [f for f in found if f[1]]
+    if named:
+        return named[0]
+    if handoff:
+        return handoff, ""
+    return found[0] if found else None
+
+
+def is_review_of(job: str, unit: tuple[str, str]) -> bool:
+    handoff, task = unit
+    if task:
+        return job == f"review:{handoff}:{task}"
+    return job == f"review:{handoff}" or job.startswith(f"review:{handoff}:")
+
+
+def integration_of(every: list[dict], trace: Trace, unit: tuple[str, str]) -> list[dict]:
+    handoff, task = unit
+    if not task:
+        return []
+    bound = later_run_of(every, trace, unit)
+    for e in every:
+        if bound and e["id"] > bound:
+            return []
+        if e["id"] <= trace.intent["id"] or e["job"] != f"crew:{handoff}":
+            continue
+        if e["key"] == f"task:{task}:integrated":
+            return [e]
+    return []
+
+
+def later_run_of(every: list[dict], trace: Trace, unit: tuple[str, str]) -> str | None:
+    for e in every:
+        if e["id"] <= trace.end or e["job"] != RUN_JOB or e["kind"] != "intent":
+            continue
+        if e["key"] == trace.intent["key"] and may_be_unit(e["summary"], unit):
+            return e["id"]
+    return None
+
+
+def may_be_unit(summary: str, unit: tuple[str, str]) -> bool:
+    task = CONDUCTOR.sub("", summary.partition(": ")[2])
+    found = [(m.group(1), m.group(2) or "") for m in UNIT.finditer(task)]
+    if unit in found or (unit[0], "") in found:
+        return True
+    return task.endswith(CLIPPED) and all(handoff == unit[0] for handoff, _ in found)
+
+
+def with_record(
+    trace: Trace, ledger_events: list[dict], payload_task: str | None, handoff: str | None
+) -> Trace:
+    task = CONDUCTOR.sub("", payload_task) if payload_task else trace.task
+    clipped = not payload_task and trace.task.endswith(CLIPPED)
+    unit = unit_of(task, handoff)
+    if unit is None:
+        return replace(trace, task=task, clipped=clipped)
+    every = sorted(ledger_events, key=lambda e: e["id"])
+    have = {e["id"] for e in trace.events}
+    start, end = trace.intent["id"], trace.end
+    reviews = [
+        e
+        for e in every
+        if start < e["id"] <= end and e["id"] not in have and is_review_of(e["job"] or "", unit)
+    ]
+    joined = [e for e in [*reviews, *integration_of(every, trace, unit)] if e["id"] not in have]
+    return replace(
+        trace,
+        task=task,
+        clipped=clipped,
+        unit=":".join(p for p in unit if p),
+        events=tuple(sorted([*trace.events, *joined], key=lambda e: e["id"])),
+        joined=tuple(sorted(e["id"] for e in joined)),
     )
 
 
@@ -155,6 +243,8 @@ def facts_of(trace: Trace, tools: list[str], slice_paths: list[str]) -> Facts:
     writes: list[tuple[str, str]] = []
     refused: list[tuple[str, str]] = []
     bash: list[str] = []
+    read_ids: list[str] = []
+    write_ids: list[str] = []
     first_read = first_write = None
     for event in trace.events:
         tool = tool_of(event)
@@ -166,9 +256,11 @@ def facts_of(trace: Trace, tools: list[str], slice_paths: list[str]) -> Facts:
             continue
         if tool in READ_TOOLS:
             first_read = first_read or event["id"]
+            read_ids.append(event["id"])
             reads += [(path, event["id"]) for path in paths_of(event["summary"])]
         if tool in WRITE_TOOLS:
             first_write = first_write or event["id"]
+            write_ids.append(event["id"])
             writes += [(path, event["id"]) for path in paths_of(event["summary"])]
         if tool == "Bash":
             bash.append(event["id"])
@@ -189,7 +281,15 @@ def facts_of(trace: Trace, tools: list[str], slice_paths: list[str]) -> Facts:
         session_seen=any(e["source"] == "claude-code" for e in trace.events),
         bash=tuple(bash),
         merges=merges,
+        read_ids=tuple(read_ids),
+        write_ids=tuple(write_ids),
+        commits=tuple(e["id"] for e in trace.events if is_commit(e)),
     )
+
+
+def is_commit(event: dict) -> bool:
+    integrated = (event["key"] or "").endswith(":integrated")
+    return (event["job"] or "").startswith("crew:") and integrated
 
 
 def unread_of(slice_paths: list[str], read: list[PurePosixPath]) -> tuple[str, ...]:
@@ -211,15 +311,18 @@ def rubric_dimensions(text: str) -> Dimensions:
 def check_context(facts: Facts) -> Check:
     if not facts.has_trace_lines:
         return "unscored", (), NO_TRACE
-    read_ids = tuple(dict.fromkeys(i for _, i in facts.reads))
-    write_ids = tuple(dict.fromkeys(i for _, i in facts.writes))
+    read_ids, write_ids = facts.read_ids, facts.write_ids
     if not write_ids and not read_ids:
         return "unscored", (), "the run read nothing and wrote nothing with a file tool"
     if not write_ids:
         return "pass", read_ids[:10], f"{len(read_ids)} reads and no file-tool write"
     first_write = write_ids[0]
     before = tuple(i for i in read_ids if i < first_write)
-    if not facts.read_first:
+    bash = tuple(i for i in facts.bash if i < first_write)
+    if not before and bash:
+        why = f"no file-tool read before the first write, {len(bash)} Bash calls before it"
+        return "unscored", (*bash[:5], first_write), f"{why}: the reading may be in Bash"
+    if not before:
         return "fail", (first_write, *read_ids[:5]), "the first write came before any read"
     return "pass", (*before[:10], first_write), f"{len(before)} reads before the first write"
 
@@ -333,7 +436,7 @@ def auditor_brief(trace: Trace, facts: Facts, dimensions: Dimensions, rubric: st
     lines = [
         f"# Trace of run {trace.run}, role {trace.role}",
         "",
-        f"Task: {trace.task}",
+        task_line(trace),
         f"Exit: {trace.exit}, seconds: {trace.seconds}",
         f"Rubric: {rubric}",
         f"Dimensions to judge: {judged}",
@@ -342,14 +445,23 @@ def auditor_brief(trace: Trace, facts: Facts, dimensions: Dimensions, rubric: st
         f"calls: {facts.calls}",
         f"refused: {list(facts.refused)}",
         f"writes: {list(facts.writes)}",
-        f"reads: {len(facts.reads)}, read before the first write: {facts.read_first}",
+        f"reads: {len(facts.read_ids)}, read before the first write: {facts.read_first}",
         f"trace-stream lines: {facts.has_trace_lines}",
+        f"commits: {f'{list(facts.commits)}, {COMMITS}' if facts.commits else NO_COMMIT}",
+        f"unit: {trace.unit or 'none named'}; its events joined by unit and window: "
+        f"{list(trace.joined)}",
         "",
         "## Events",
     ]
     for e in trace.events:
         lines.append(f"{e['id']} {e['kind']} {e['job']} {e['status'] or ''} {e['summary']}")
     return "\n".join(lines) + "\n"
+
+
+def task_line(trace: Trace) -> str:
+    if trace.clipped:
+        return f"Task (clipped: the summary is cut and no payload here holds it): {trace.task}"
+    return f"Task: {trace.task}"
 
 
 def auditor_task(trace: Trace, dimensions: Dimensions, brief_path: str) -> str:
