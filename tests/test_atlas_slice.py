@@ -21,6 +21,7 @@ from kgme import atlas, atlas_read, atlas_slice, cli, config, paths
 
 ROOT = paths.root()
 SETTINGS = config.read_config()
+WHOLE = 10_000_000
 
 
 def run_git(repo: Path, *argv: str) -> str:
@@ -65,11 +66,56 @@ def read_paths(text: str) -> list[str]:
 
 @pytest.mark.blocking
 def test_a_handoff_slice_names_its_files_tests_and_importers(clone: Path) -> None:
-    text = read_text(clone, "HANDOFF-0047")
+    text = read_text(clone, "HANDOFF-0047", budget=WHOLE)
+    assert text.rstrip().splitlines()[-1].startswith("Complete: ")
     block = text.split("## kgme/session.py (seed)\n", 1)[1].split("\n## ", 1)[0]
     assert "tests/test_session.py" in block.split("tests: ", 1)[1].splitlines()[0]
     assert "kgme/cli.py" in block.split("imported by: ", 1)[1].splitlines()[0]
-    assert atlas_slice.estimate(text) <= atlas_read.SLICE_BUDGET
+
+
+@pytest.mark.blocking
+def test_at_the_default_budget_a_slice_fits_and_its_last_line_names_what_was_cut(
+    clone: Path,
+) -> None:
+    budget = atlas_read.SLICE_BUDGET
+    text = read_text(clone, "HANDOFF-0047")
+    assert atlas_slice.estimate(text) <= budget
+    last = text.rstrip().splitlines()[-1]
+    cut = last.startswith(f"Cut at the budget of {budget} tokens: ")
+    assert cut or last == f"Complete: {last.split()[1]} nodes within {budget} tokens.", last
+
+
+def write_tree(base: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        (base / rel).write_text(text)
+    return base
+
+
+@pytest.mark.blocking
+def test_forty_documents_naming_the_first_seeds_leave_a_later_seed_whole(
+    tmp_path: Path,
+) -> None:
+    outputs = "- `kgme/aa.py`\n- `kgme/ab.py`\n- `kgme/session.py`\n"
+    files = {
+        "kgme/aa.py": '"""A."""\n',
+        "kgme/ab.py": '"""B."""\n',
+        "kgme/ledger.py": '"""L."""\n',
+        "kgme/session.py": '"""S."""\nfrom kgme import ledger\n',
+        "kgme/cli.py": '"""C."""\nfrom kgme import session\n',
+        "tests/test_session.py": "from kgme import session\n",
+        "docs/handoff/h.md": f"---\nid: HANDOFF-0001\nstatus: open\n---\n\n## Outputs\n{outputs}",
+    }
+    for n in range(40):
+        files[f"docs/readers/reader-{n:02}.md"] = "Names `kgme/aa.py` and `kgme/ab.py`.\n"
+    tree = write_tree(tmp_path / "tree", files)
+    text = read_text(tree, "HANDOFF-0001", budget=WHOLE)
+    assert text.rstrip().splitlines()[-1].startswith("Complete: ")
+    for seed in ("kgme/aa.py", "kgme/ab.py"):
+        named = read_seed_list(text, seed, "named by")
+        assert len([p for p in named if p.startswith("docs/readers/")]) == 40, named
+    assert "tests/test_session.py" in read_seed_list(text, "kgme/session.py", "tests")
+    assert "kgme/cli.py" in read_seed_list(text, "kgme/session.py", "imported by")
 
 
 @pytest.mark.blocking
@@ -96,7 +142,7 @@ def test_a_small_budget_truncates_and_names_what_was_cut(clone: Path) -> None:
 
 @pytest.mark.blocking
 def test_around_a_module_lists_its_importers_and_tests(clone: Path) -> None:
-    text = read_text(clone, around=["kgme/ledger.py"])
+    text = read_text(clone, around=["kgme/ledger.py"], budget=WHOLE)
     assert "kgme/hooks/common.py" in read_seed_list(text, "kgme/ledger.py", "imported by")
     assert "tests/test_ledger_concurrency.py" in read_seed_list(text, "kgme/ledger.py", "tests")
 
@@ -111,10 +157,10 @@ def test_a_worktree_on_another_branch_gets_its_own_trees_slice(clone: Path, tmp_
     run_git(other, "add", "kgme/only_here.py")
     run_git(other, "commit", "-q", "-m", "a module only on this branch")
     mine = read_seed_list(
-        read_text(other, around=["kgme/ledger.py"]), "kgme/ledger.py", "imported by"
+        read_text(other, around=["kgme/ledger.py"], budget=WHOLE), "kgme/ledger.py", "imported by"
     )
     main = read_seed_list(
-        read_text(clone, around=["kgme/ledger.py"]), "kgme/ledger.py", "imported by"
+        read_text(clone, around=["kgme/ledger.py"], budget=WHOLE), "kgme/ledger.py", "imported by"
     )
     assert "kgme/only_here.py" in mine and "kgme/only_here.py" not in main
 
@@ -198,7 +244,7 @@ def test_c1_f2_the_title_never_names_an_excluded_path(clone: Path) -> None:
 
 @pytest.mark.blocking
 def test_c1_f3_a_tests_dependencies_are_imports_not_importers(clone: Path) -> None:
-    text = read_text(clone, around=["tests/test_ledger_concurrency.py"])
+    text = read_text(clone, around=["tests/test_ledger_concurrency.py"], budget=WHOLE)
     block = text.split("## tests/test_ledger_concurrency.py (seed)\n", 1)[1].split("\n## ", 1)[0]
     assert "imported by:" not in block, block
     assert "kgme/ledger.py" in read_seed_list(text, "tests/test_ledger_concurrency.py", "imports")
@@ -273,9 +319,9 @@ def test_c2_f2_equivalent_spellings_of_an_excluded_path_never_appear(clone: Path
 
 @pytest.mark.blocking
 def test_c2_f3_a_test_importing_a_test_is_kept_at_both_ends(clone: Path) -> None:
-    runner = read_text(clone, around=["tests/test_review_run.py"])
+    runner = read_text(clone, around=["tests/test_review_run.py"], budget=WHOLE)
     assert "tests/test_review.py" in read_seed_list(runner, "tests/test_review_run.py", "imports")
-    imported = read_text(clone, around=["tests/test_review.py"])
+    imported = read_text(clone, around=["tests/test_review.py"], budget=WHOLE)
     assert "tests/test_review_run.py" in read_seed_list(imported, "tests/test_review.py", "tests")
 
 
@@ -298,13 +344,13 @@ def test_c4_f10_from_a_subdirectory_the_base_is_the_containing_checkout(
     clone: Path, monkeypatch, capsys
 ) -> None:
     monkeypatch.chdir(clone / "kgme")
-    assert cli.main(["atlas", "--slice", "HANDOFF-0047"]) == 0
+    assert cli.main(["atlas", "--slice", "HANDOFF-0047", "--budget", str(WHOLE)]) == 0
     assert "## kgme/session.py (seed)" in capsys.readouterr().out
     assert cli.main(["atlas", "--around", ".", "--budget", "1000"]) == 0
     here = capsys.readouterr().out
     seeds = [ln for ln in here.splitlines() if ln.endswith("(seed)")]
     assert seeds and all(ln.startswith("## kgme/") for ln in seeds), seeds[:3]
-    assert cli.main(["atlas", "--around", "ledger.py"]) == 0
+    assert cli.main(["atlas", "--around", "ledger.py", "--budget", str(WHOLE)]) == 0
     assert "## kgme/ledger.py (seed)" in capsys.readouterr().out
 
 
