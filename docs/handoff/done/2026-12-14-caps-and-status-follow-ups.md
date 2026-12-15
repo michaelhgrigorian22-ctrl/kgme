@@ -63,6 +63,3 @@ One commit per item; items 1 and 2 move code only.
 | A moved skill keeps its first date, so a move cannot make an old skill blocking | 2 | 0.4 | 0.8 | no, listed |
 | A failed git call stops lint instead of blocking every skill or none | 2 | 0.3 | 0.6 | no, listed |
 | Hand merges are read from git when the ledger has no line for them | 2 | 0.3 | 0.6 | no, listed |
-
-## Needs from Michou
-Adoption after HANDOFF-0121 is merged. Strike item 4 to keep a move as a new file.
