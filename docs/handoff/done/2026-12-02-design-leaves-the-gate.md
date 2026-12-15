@@ -5,7 +5,9 @@ created: 2026-12-02T20:30:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-13T23:25:40-08:00
+report: docs/audit/2026-12-02-design-leaves-the-gate.md
 depends_on: []
 ---
 

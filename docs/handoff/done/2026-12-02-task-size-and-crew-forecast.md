@@ -5,7 +5,9 @@ created: 2026-12-02T19:50:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-13T22:47:32-08:00
+report: docs/audit/2026-12-02-task-size-and-crew-forecast.md
 depends_on: [HANDOFF-0113, HANDOFF-0114]
 ---
 
