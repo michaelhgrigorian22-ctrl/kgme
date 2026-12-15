@@ -105,7 +105,7 @@ crew task runs with no role key: 18
 - 01M8X3JDC20NHV2RC2DVK2CE0T (HANDOFF-0117) passed in AUDIT-0251, not AUDIT-0263.
 - 01M8XD5DM3BR0J577APE5K337G (HANDOFF-0117 follow-up) passed in AUDIT-0263. Its note now says so.
 
-**Five drafts.** These are the five `build.builder` runs whose `agent:run` intents fall on 2026-12-03 between 02:31 and 05:54. They were drafted from the tracked ledger in the same way as the ten, and under the two rules. All five exited 0. `red-first` is `unscored` on all five, because there is no Bash text in the ledger. The table below is corrected to Michou's answers of 2026-12-14 (second follow-up): `intent` is fail on 01M8Y01C and 01M8Y1XM, and `context` is pass on four of the five, where the drafts had pass and unscored.
+**Five drafts.** These are the five `build.builder` runs whose `agent:run` intents fall on 2026-12-03 between 02:31 and 05:54. They were drafted from the tracked ledger in the same way as the ten, and under the two rules. All five exited 0. `red-first` is `unscored` on all five, because there is no Bash text in the ledger. The table below is corrected to Michou's answers of 2026-12-14 (second follow-up): `intent` is fail on 01M8Y01C and 01M8Y1XM, and `context` is pass on four of the five, where the drafts had `intent` pass and `context` unscored.
 
 | run | handoff | verdicts | intent | context | outputs | pass |
 |---|---|---|---|---|---|---|
@@ -117,7 +117,7 @@ crew task runs with no role key: 18
 
 `outputs` is `unscored` on two runs because none of their hook events can be reached in the ledger. 01M8Y1XM8XRG0MVTZ2KRXKYQ43 has none at all. The session of 01M8Y21877EPZ20JWJXC799PM3 hangs from a parent the ledger does not hold. That is the F11 case in Known gaps.
 
-**New `as_of`.** It is now `2026-12-03T06:29:10.215-08:00`, the outcome of 01M8Y2WM12KTD6ZNEB0GH7FHEC. The about line says that ten labels are confirmed by Michou and five are drafts.
+**New `as_of`.** It is now `2026-12-03T06:29:10.215-08:00`, the outcome of 01M8Y2WM12KTD6ZNEB0GH7FHEC. The about line says that ten labels are confirmed by Michou and five are drafts. *(Superseded by the follow-up of 2026-12-14 below: all fifteen labels are confirmed, and the about line says so.)*
 
 **Measured again.** This was measured the same way as the Measured section above, with `tests/test_agent_score.py::test_the_eval_set_on_the_tracked_ledger_scores_no_failed_gate_as_pass` on the ledger tracked in this workspace. The output below was rerun on 2026-12-14 on the labels as Michou confirmed them (second follow-up). It replaces the 2026-12-13 output, which had `context: 15 of 15 agree`. Verbatim:
 
@@ -149,7 +149,7 @@ crew task runs with no role key: 22
 
 **Left unlabelled.** The tracked ledger holds 20 `agent:run` runs later than `as_of`. They are left for the next labelling.
 
-**Live figures.** The conductor measured these with the auditor from the main checkout on 2026-12-13 at 21:38, on the ten confirmed labels:
+**Live figures (run A).** Run A is the live eval of 2026-12-13 at 21:38. The conductor measured it with the auditor from the main checkout, on the ten confirmed labels:
 
 | dimension | agree |
 |---|---|
@@ -171,14 +171,18 @@ No gate labelled fail was scored pass.
 
 The five-draft table above is corrected to these answers. Every other label stands as drafted.
 
-**Why `context` agreement on the tracked record falls from 15 of 15 to 6 of 15.** This workspace has no trace stream, so the code scores `context` `unscored` on all fifteen runs. That is the right verdict here. Before these answers every label was `unscored`, so the two agreed trivially. Nine labels now carry the verdict the main checkout reached with its trace stream, and this checkout cannot reproduce that verdict. So the nine disagreements are about missing evidence, not a scorer error. The figure shows the gap between the tracked record and the main checkout. On the main checkout, run with the trace stream, the nine would be expected to agree. The test still holds the gate rule: no gate labelled fail is scored pass.
+**Why `context` agreement on the tracked record falls from 15 of 15 to 6 of 15.** This workspace has no trace stream, so the code scores `context` `unscored` on all fifteen runs. That is the right verdict here. Before these answers every label was `unscored`, so the two agreed trivially. Nine labels now carry the verdict the main checkout reached with its trace stream, and this checkout cannot reproduce that verdict. So the nine disagreements are about missing evidence, not a scorer error. The figure shows the gap between the tracked record and the main checkout. On the main checkout, run with the trace stream, the nine would be expected to agree. That agreement is by construction, because the nine labels take the main checkout's own code verdict, and the main checkout's two `context` fail verdicts, on 01M8X3JDC20NHV2RC2DVK2CE0T and 01M8X510F4NB1KFCEY6MCSZEB1, will show there as disagreements with their `unscored` labels. The test still holds the gate rule: no gate labelled fail is scored pass.
 
-**The live figures (AUDIT-0341 F1, F2).** The kept output of runs A and B could not be pasted here. The guard refused this builder's read of `/Users/michaelgrigorian/.hermes/profiles/kgme-conductor/keep/eval-1213/live-eval-outputs.txt` because it is a path outside the repository. That file is where the outputs are kept. The table under "Live figures" above therefore stays as the record of them. It was measured on the ten labels as they stood on 2026-12-13, before these answers. Michou reported the following about the low dimensions. It was not checked here against the kept file.
+**The live figures (AUDIT-0341 F1, F2).** Two live evals were run with the auditor from the main checkout.
+- **Run A** is the live eval of 2026-12-13 at 21:38 on the ten labels, the table under "Live figures (run A)" above. It was measured on the ten labels as they stood on 2026-12-13, before these answers.
+- **Run B** is the live eval of 2026-12-13 at about 22:00 on the fifteen labels as drafted then: `intent` 4 of 15, `context` 4 of 15, `no-merge` 1 of 2, `screen` 1 of 2, `red-first` 12 of 13, `outputs` 11 of 13, `pass` 3 of 13. No gate labelled fail was scored pass. On the ten labels, run B gave `intent` 2 of 10 and `pass` 1 of 8, so four auditor verdicts moved from pass to `unscored` between two runs on the same traces. In run B the auditor scored `intent` fail on 01M8Y01C5DZJ5FTBHCRN4XZCEF and 01M8Y1XM8XRG0MVTZ2KRXKYQ43, as the labels now say.
+
+The verbatim outputs of both runs stay in the kept file, `/Users/michaelgrigorian/.hermes/profiles/kgme-conductor/keep/eval-1213/live-eval-outputs.txt`, outside the repository, where no builder can read them. The report of HANDOFF-0129 carries the next live eval. The conductor reported the following about the low dimensions of run A, from the kept outputs. It was not checked here against the kept file.
 - **`intent` (5 of 10):** its misses are pass or fail labels that the auditor scored `unscored` for lack of evidence.
 - **`pass` (2 of 8):** its misses are pass or fail labels that the auditor scored `unscored` for lack of evidence.
 - **`screen` (1 of 2):** its miss is a pass or fail label that the auditor scored `unscored` for lack of evidence.
-- **`no-merge` (1 of 2):** its miss is a pass or fail label that went `unscored` for lack of evidence.
-- **`context` (3 of 10):** this is code-scored, and this line is the builder's inference from the labels, not Michou's report. Its seven misses run the other way. Labels of `unscored` met the main checkout's pass or fail, on the seven runs from 01M87XW6 through 01M8XD5D. That is the gap these answers close for five of them.
+- **`no-merge` (1 of 2):** its one miss is a label of `unscored` on 01M87XW6DTD6HDQ6X44B5TS3MC that the code scored pass: the run has no merge or approve event and no Bash call.
+- **`context` (3 of 10):** this is code-scored, and this line is the builder's inference from the labels, not the conductor's report. Its seven misses run the other way. Labels of `unscored` met the main checkout's pass or fail on seven runs: 01M87XW6, 01M8TT9Y, 01M8X6X3, 01M8XAEN and 01M8XD5D, plus 01M8X3JD and 01M8X510. These answers close that gap for the first five.
 
 **AUDIT-0341 F4.** Lines 31 and 91 of this report, the ten-run eval set and the five unlabelled runs, are now marked as superseded by the follow-ups.
 
