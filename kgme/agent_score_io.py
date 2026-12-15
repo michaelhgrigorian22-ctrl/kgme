@@ -48,6 +48,17 @@ def read_role(base: Path, role_id: str) -> tuple[dict | None, list[tuple[str, bo
     return data, agent_score.rubric_dimensions(text), rubric
 
 
+def read_record(record_root: Path, intent: dict) -> dict:
+    data, _ = ledger.read_payload(record_root, intent)
+    if data is None:
+        return {}
+    try:
+        record = json.loads(data)
+    except ValueError:
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
 def read_outputs(
     base: Path, settings: dict, intent: dict, record_root: Path
 ) -> tuple[tuple[str, ...] | None, str]:
@@ -87,6 +98,15 @@ def run_scoring(
     if intent is None:
         return f"no agent:run intent for {run}"
     trace = agent_score.build_trace(ledger_events, trace_events, intent)
+    record = read_record(root, intent)
+    task = record.get("task")
+    handoff = record.get("handoff")
+    trace = agent_score.with_record(
+        trace,
+        ledger_events,
+        task if isinstance(task, str) and task else None,
+        handoff if isinstance(handoff, str) and handoff else None,
+    )
     data, dimensions, rubric = read_role(base, trace.role)
     if data is None or not dimensions:
         return f"role `{trace.role}` or its rubric is not here"
