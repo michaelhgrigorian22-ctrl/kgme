@@ -14,13 +14,14 @@ CLASSES = ("blocking", "transient", "cosmetic", "advisory")
 # subcommand set is pinned by `tests/test_smoke.py`.
 FENCE_EPILOG = "also: kgme fence status|install|upgrade-wrapper (HANDOFF-0079)"
 COMMIT_EPILOG = "kgme commit --check|-m MESSAGE PATH... (HANDOFF-0102)"
+STATUS_EPILOG = "kgme status [--write] [--base DIR] (HANDOFF-0121)"
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Declare every subcommand so `kgme --help` is the map of Phase 1."""
     parser = argparse.ArgumentParser(
         prog="kgme", description="Kuang Grade Mark Eleven.",
-        epilog=f"{FENCE_EPILOG}; {COMMIT_EPILOG}",
+        epilog=f"{FENCE_EPILOG}; {COMMIT_EPILOG}; {STATUS_EPILOG}",
     )  # fmt: skip
     subcommands = parser.add_subparsers(dest="command", required=True)
     brief_parser = subcommands.add_parser(
