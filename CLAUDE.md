@@ -117,7 +117,7 @@ Outside this repository, beside it: the design worktree on branch `design` (`~/P
 
 ## Who does what
 
-- **Conductor** (Opus through Hermes Agent, from HANDOFF-0073's close): architect, reviewer and arbiter, and the one agent Michou talks to. Writes docs, handoffs and ADRs (under `docs/` only), rules on findings, and dispatches only through `kgme` (`loop`, `crew`, `session`, `agent run`). Never edits code, `control/`, `memory/` or `logs/`, and never runs git writes; its `pre_tool_call` hook enforces that.
+- **Conductor** (Opus through Hermes Agent, from HANDOFF-0073's close): architect, reviewer and arbiter, and the one agent Michou talks to. Writes docs, handoffs and ADRs (under `docs/` only), rules on findings, and dispatches only through `kgme` (`loop`, `crew`, `session`, `agent run`). Never edits code, `control/`, `memory/` or `logs/`; commits only through `kgme commit` (ADR-030), and runs no other git write; its `pre_tool_call` hook enforces that.
 - **Cowork** (Claude in the desktop app): the conductor until HANDOFF-0073 closes; after that, design canvases, Claude Docs, connectors and phone access.
 - **Claude Code** (you, natively on the Mac): builder and operator. Executes handoffs, installs, configures, commits.
 - **Codex CLI**: second builder and independent reviewer.
