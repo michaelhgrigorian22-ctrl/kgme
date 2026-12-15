@@ -1,7 +1,7 @@
 ---
 id: ADR-037
 type: decision
-status: proposed
+status: accepted
 created: 2026-12-14T22:20:00-08:00
 author: claude-code
 source: stated
