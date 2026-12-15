@@ -123,3 +123,45 @@ Taken in this build:
 | `read_power` stays beside the pure function in `kgme/crew_cost.py` rather than moving into `kgme/crew_io.py`, which takes only calls (AUDIT-0259 F9, advisory) | 1 | 0.2 | 0.2 | no |
 | A task started in more than one run is left out of the whole-task median, so that median can rest on few tasks (2 today) | 2 | 0.3 | 0.6 | no, listed |
 | The forecast line leaves out the handoff id, which the start line before it carries, so the whole line always fits the ledger note | 1 | 0.2 | 0.2 | no |
+
+## Measured after the merge, 2026-12-13
+The code landed on main on 2026-12-03 (merge 62178ff). The first crew to run on it was HANDOFF-0079's. Between 2026-12-03T00:50:49 and 04:50:21 it integrated seven tasks over three crew starts: base-facts, tool-lists, plugin, regime, unpinned, install and report.
+
+### Item 1: the fixed cost of a task
+The figures were computed by running the function, not by hand. A throwaway pytest file under `tests/` read `logs/ledger/2026-11.jsonl` and `logs/ledger/2026-12.jsonl` in order. It ran `_measure` from `kgme/crew_cost.py` on each of the seven `task:<name>:integrated` notes, then ran `task_cost(events, last=7)` on the events through the report note. The rules are the ones under "What was built" above. The test was run with `uv run --frozen pytest -q -s` and was never staged or committed.
+
+| task | integrated | gate s | review s | trial s | task s |
+|---|---|---|---|---|---|
+| base-facts | 00:50:49 | 405.1 | 57.6 | 10.7 | unknown: started 6 times (2026-11 line 2261; 2026-12 lines 136, 233, 346, 462, 1644) |
+| tool-lists | 01:02:14 | 405.5 | 94.1 | 9.3 | 680.5 |
+| plugin | 01:59:31 | 407.7 | 87.4 | 13.3 | 853.7 |
+| regime | 03:40:56 | 405.0 | 251.3 | 10.2 | unknown: started 3 times (2026-12 lines 1823, 2163, 2365) |
+| unpinned | 03:51:12 | 418.5 | 59.4 | 8.9 | 608.4 |
+| install | 04:24:05 | 413.9 | 99.8 | 9.8 | 1964.8 |
+| report | 04:50:21 | 409.1 | 95.1 | 3.2 | 1567.4 |
+| **median** | | **407.7** | **94.1** | **9.8** | **853.7** (task_count 5) |
+
+- **Unknown figures:** no gate, review or trial figure is unknown. All seven tasks are fully measured, so count is 7. The only unknowns are two whole-task figures, base-facts and regime. Each of those tasks was started more than once, so its start-to-integrated time would show only its last part. By rule 1 they are left out.
+- `task_cost` returned the same result: `Cost(gate=407.739, review=94.094, trial=9.802, count=7, task=853.659, task_count=5)`.
+- **The three medians sum to 511.6 s, 8.5 minutes. That is under the ten minutes named in item 1 of the handoff.**
+- Compared with the figures above, measured before the merge on four older tasks (329.6 + 81.5 + 342.8 s, about 13 minutes):
+  - the gate rose by 78 s;
+  - the review rose by 13 s;
+  - the trial fell from 342.8 s to 9.8 s.
+
+### Acceptance 1: the forecast line in the ledger
+The crew's forecast note, `logs/ledger/2026-12.jsonl` line 1643, at 2026-12-03T00:32:25.819-08:00, job `crew:HANDOFF-0079`, key `forecast`, reads:
+
+> kgme crew forecast: 7 tasks to build, 0 to gate; 1.9 hours (17 min a task, last 2); on mains power [conductor: hermes]
+
+Two later starts of the same crew carried their own notes, at line 2162 (02:11:11) and line 2364 (03:00:30). Each reads "4 tasks to build, 0 to gate; 1.0 hours (15 min a task, last 4)". This report saw the note in the ledger, not the crew's stdout. The code prints the same text it records, as item 3 under "What was built" states.
+
+### Acceptance 2: the plan under both skill texts
+By ruling of the conductor, the next handoff planned after the merge was HANDOFF-0079 itself. The comparison is therefore one handoff planned under both skill texts:
+
+| skill text | tasks to build | forecast |
+|---|---|---|
+| old (before this handoff), from "The cost on the real ledger today" above | 8 | 2.2 hours (17 min a task, last 2) |
+| new, the forecast note of 2026-12-03T00:32:25 | 7 | 1.9 hours (17 min a task, last 2) |
+
+The new text gave one task fewer. Both forecasts use the same whole-task median (17 min, last 2), so the drop from 2.2 to 1.9 hours comes from the task count alone. The last task integrated at 04:50:21, 4 h 18 min after the first forecast, across three crew starts.

@@ -115,3 +115,16 @@ None of these is claimed here.
 - green: `1 failed, 39 passed in 159.28s (0:02:39)`.
 
 The "31 of 36" figure is the defect report's count with the key set. This report has no summary line of its own for that state, because the builder cannot write the key into `kgme.toml`. The new tests reproduce that state from text. The one failure left is `test_c3_f12_the_design_worktree_runs_the_main_checkouts_merge`, and the sandbox causes it. Its hook runs `uv run` in a fresh fixture project, which needs the network to build a venv ("Failed to spawn: `kgme`"). It fails the same way before and after the fix, and it runs at the review's `make check` outside the sandbox.
+
+## Acceptance, 2026-12-13
+
+1. **`make check` from Michou's terminal: green, at most 521 s wall.** Michou ran it on 2026-12-13 inside his landing script. The interval runs from the last of five merges, at 19:31:42, to the fast-forward of `main`, at 19:40:23. Because that interval contains the whole check, 521 s is an upper bound. The conductor read both times from the reflog of the main checkout; this builder did not measure them. It counts as green because the script moves `main` only when the check is green. The landing script is land-all.sh in folder keep/land-1211 of the conductor's profile, outside this repository: its line 117 runs the check, and its line 119 fast-forwards `main` only inside that if. The conductor read those lines; this builder did not. Nobody captured the pytest summary line, so this report has no pass or fail counts for that run.
+   - Before: the handoff's figure, about 12 minutes. Nobody measured it again.
+2. **A green gate on 2026-12-02 at 21:07:57, started from the conductor's session: met.** The note with key `gate:HANDOFF-0117:1` in `logs/ledger/2026-12.jsonl` (line 686) has time `2026-12-02T21:07:57.560-08:00` and summary `review:HANDOFF-0117 gate green failing=0`. The note's actor is `kgme.review`, and it falls inside one Bash call (intent 21:02:19, line 685; outcome 21:09:15) of Claude Code run `e822a7fb-d2f6-4d38-8d54-1e919d0f7a02`. These lines of the same file tie that run to the conductor:
+   - Line 621, at `2026-12-02T20:45:59.442-08:00`, is the `kgme.agent` intent of run `01M8X3JDC20NHV2RC2DVK2CE0T` (key `agent:build.builder`). Its summary ends with `[conductor: hermes]`, the mark `kgme/conductor.py` puts on every run Hermes started.
+   - Line 623, the first tool call of run `e822a7fb`, has as its parent `01M8X3JF8J2X4TXKY19627B1WG`, the id of line 621. The gate's Bash call (line 685) has line 623 as its parent.
+   - Line 699, at `2026-12-02T21:09:29.516-08:00`, is the outcome of that agent run (`exit 0`), with the same mark.
+
+   So the builder whose Bash call ran the gate of 21:07:57 was started from the conductor's session.
+3. `make check-design` runs the four suites: **still pending, for Michou.** Nothing is claimed here.
+4. `kgme merge design` refuses with the one line: **still pending, for Michou.** Nothing is claimed here.
