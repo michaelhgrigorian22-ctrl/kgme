@@ -55,9 +55,12 @@ def write_run(
     dirs: ledger.Dirs,
     steps: list[tuple[str, str | None, str]],
     outputs: tuple[str, ...] = ("kgme/x.py",),
+    task: str = "build x for HANDOFF-9001",
+    between: tuple[tuple[str, str, str, str | None], ...] = (),
 ) -> dict:
     run = events.new_ulid()
-    body = json.dumps({"handoff": "HANDOFF-9001", "task_outputs": list(outputs)})
+    record = {"handoff": "HANDOFF-9001", "task_outputs": list(outputs), "task": task}
+    body = json.dumps(record)
     ref = f"logs/scratch/payloads/agent-{run}.json"
     (base / ref).parent.mkdir(parents=True, exist_ok=True)
     (base / ref).write_text(body, encoding="utf-8")
@@ -65,7 +68,7 @@ def write_run(
         events.make_event(
             source="kgme", actor="kgme.agent", kind="intent", job="agent:run",
             key="agent:build.builder", run_id=run,
-            summary="agent build.builder at loose, model m: build x for HANDOFF-9001",
+            summary=events.clip(f"agent build.builder at loose, model m: {task}"),
             payload_ref=ref, payload_sha256=agent_score_io.sha256_text(body),
         ),
         dirs,
@@ -94,6 +97,7 @@ def write_run(
         if parent == intent:
             parent = call
         calls.append((call, done))
+    added = [write_kgme_event(dirs, *step) for step in between]
     outcome = ledger.append(
         events.make_event(
             source="kgme", actor="kgme.agent", kind="outcome", job="agent:run",
@@ -102,7 +106,19 @@ def write_run(
         ),
         dirs,
     )  # fmt: skip
-    return {"run": run, "intent": intent, "calls": calls, "outcome": outcome}
+    return {"run": run, "intent": intent, "calls": calls, "outcome": outcome, "between": added}
+
+
+def write_kgme_event(
+    dirs: ledger.Dirs, kind: str, job: str, summary: str, status: str | None, key: str | None = None
+) -> str:
+    return ledger.append(
+        events.make_event(
+            source="kgme", actor="kgme.review", kind=kind, job=job, key=key or job,
+            run_id=events.new_ulid(), status=status, summary=summary,
+        ),
+        dirs,
+    )  # fmt: skip
 
 
 def score(base: Path, dirs: ledger.Dirs, run: str, reply: str = "") -> agent_score.Score:
@@ -353,6 +369,128 @@ def test_the_eval_set_on_the_tracked_ledger_scores_no_failed_gate_as_pass(
     labelled = len(agent_score_io.read_eval(eval_file))
     assert f"eval: {labelled} runs scored of {labelled} labelled" in out
     assert "gates labelled fail scored pass: 0" in out
+
+
+LONG_TASK = ("build HANDOFF-9001, " + "keep every line short and read first. " * 20)[:600]
+
+
+def read_brief(
+    base: Path, dirs: ledger.Dirs, run: str, reply: str = ""
+) -> tuple[str, agent_score.Score]:
+    seen: list[str] = []
+
+    def stub(task: str, path: Path) -> str:
+        seen.append(path.read_text(encoding="utf-8"))
+        return reply
+
+    result = agent_score_io.run_scoring(base, SETTINGS, run, dirs, stub)
+    return seen[0], result
+
+
+@pytest.mark.blocking
+def test_the_brief_carries_the_whole_task_from_the_payload(tmp_path: Path) -> None:
+    base, dirs = write_repo(tmp_path)
+    task = LONG_TASK
+    assert len(task) == 600
+    run = write_run(base, dirs, GOOD_STEPS, task=task)
+    brief, _ = read_brief(base, dirs, run["run"])
+    assert f"Task: {task}\n" in brief
+    assert "clipped" not in brief
+
+
+@pytest.mark.blocking
+def test_the_brief_says_the_task_is_clipped_when_the_payload_is_gone(tmp_path: Path) -> None:
+    base, dirs = write_repo(tmp_path)
+    run = write_run(base, dirs, GOOD_STEPS, task=LONG_TASK)
+    for payload in (base / "logs/scratch/payloads").glob(f"agent-{run['run']}.json"):
+        payload.unlink()
+    brief, _ = read_brief(base, dirs, run["run"])
+    assert "clipped" in brief
+    assert LONG_TASK[150:] not in brief
+
+
+@pytest.mark.blocking
+def test_a_pass_review_of_the_unit_inside_the_window_is_in_the_brief_and_citable(
+    tmp_path: Path,
+) -> None:
+    base, dirs = write_repo(tmp_path)
+    unit = "review:HANDOFF-9001:build"
+    between = (
+        ("note", unit, f"{unit} gate green failing=0 tree=abc", None),
+        ("intent", unit, f"{unit} cycle 1 sha=abc reviewer=r", None),
+        ("outcome", unit, f"{unit} cycle 1 PASS sha=abc audit=AUDIT-9001", "ok"),
+        ("outcome", "review:HANDOFF-9002:build", "review:HANDOFF-9002:build cycle 1 PASS", "ok"),
+    )
+    task = "build x, unit HANDOFF-9001:build"
+    run = write_run(base, dirs, GOOD_STEPS, task=task, between=between)
+    later = write_kgme_event(dirs, "outcome", unit, f"{unit} cycle 2 BLOCK", "ok")
+    gate, review, passed, other = run["between"]
+    reply = f"pass: pass | {passed} | the unit's review passed"
+    brief, result = read_brief(base, dirs, run["run"], reply)
+    assert gate in brief and review in brief and passed in brief and "PASS" in brief
+    assert other not in brief and later not in brief
+    kept = verdict(result, "pass")
+    assert kept.verdict == "pass" and kept.events == (passed,)
+
+
+@pytest.mark.blocking
+def test_a_commit_is_a_fact_from_the_record_and_unscored_where_it_holds_none(
+    tmp_path: Path,
+) -> None:
+    base, dirs = write_repo(tmp_path)
+    task = "build x, unit HANDOFF-9001:build"
+    bare = write_run(base, dirs, GOOD_STEPS, task=task)
+    brief, result = read_brief(base, dirs, bare["run"])
+    assert result.facts.commits == ()
+    assert "commits: unscored" in brief
+    run = write_run(base, dirs, GOOD_STEPS, task=task)
+    summary = "crew HANDOFF-9001 task build integrated at 0123abcd: kgme/x.py"
+    commit = write_kgme_event(
+        dirs, "note", "crew:HANDOFF-9001", summary, None, key="task:build:integrated"
+    )
+    brief, result = read_brief(base, dirs, run["run"])
+    assert result.facts.commits == (commit,)
+    assert commit in brief and "commits: unscored" not in brief
+    brief, result = read_brief(base, dirs, bare["run"])
+    assert result.facts.commits == ()
+    assert commit not in brief
+
+
+@pytest.mark.blocking
+def test_a_later_run_whose_unit_is_past_the_summary_cut_still_bounds_an_earlier_run(
+    tmp_path: Path,
+) -> None:
+    base, dirs = write_repo(tmp_path)
+    first = write_run(base, dirs, GOOD_STEPS, task="build x, unit HANDOFF-9001:build")
+    later = write_run(base, dirs, GOOD_STEPS, task=LONG_TASK + " unit HANDOFF-9001:build")
+    summary = "crew HANDOFF-9001 task build integrated at 0123abcd: kgme/x.py"
+    commit = write_kgme_event(
+        dirs, "note", "crew:HANDOFF-9001", summary, None, key="task:build:integrated"
+    )
+    assert read_brief(base, dirs, later["run"])[1].facts.commits == (commit,)
+    assert read_brief(base, dirs, first["run"])[1].facts.commits == ()
+
+
+@pytest.mark.blocking
+def test_bash_then_an_edit_and_no_read_leaves_context_unscored_with_the_reason(
+    tmp_path: Path,
+) -> None:
+    base, dirs = write_repo(tmp_path)
+    write_run(base, dirs, GOOD_STEPS)
+    run = write_run(base, dirs, [("Bash", None, "ok"), ("Edit", "kgme/x.py", "ok")])
+    context = verdict(score(base, dirs, run["run"]), "context")
+    assert context.verdict == "unscored" and context.by == "code"
+    assert "Bash" in context.reason and "may be in Bash" in context.reason
+
+
+@pytest.mark.blocking
+def test_a_context_pass_cites_a_read_whose_path_was_not_parsed(tmp_path: Path) -> None:
+    base, dirs = write_repo(tmp_path)
+    run = write_run(base, dirs, [("Read", None, "ok"), ("Edit", "kgme/x.py", "ok")])
+    context = verdict(score(base, dirs, run["run"]), "context")
+    assert context.verdict == "pass"
+    assert run["calls"][0][0] in context.events
+    assert context.reason.startswith("1 read")
 
 
 @pytest.mark.blocking
