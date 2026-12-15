@@ -28,7 +28,7 @@ Built on branch `crew/HANDOFF-0110/build`, on top of the commits of HANDOFF-0110
 5. **A failed gate fails the run** (item 6). `result_of`: `fail` if any gate fails; `pass` only if every gate passes; otherwise `unscored`.
 6. **`kgme agent score <run id>`** (item 7). It accepts the run id or the intent id. It prints the run line, the calls, and one line per dimension with its ids, reason and scorer. It then appends one `note`: job `agent:score`, key `agent:<role>`, `ref` the intent, summary `score <role> <result>: <dim>=<p|f|u> ...`, and the full verdicts as its payload. The one-letter verdicts keep a six-dimension rubric inside the 200-character cap, so `gap`, which reads the summary, never loses a clipped tail. `--no-auditor` scores the code dimensions only.
 7. **`kgme agent gap <role id>`** (item 8). It reads the latest note per run, over the last 20 scored runs of the role (`WINDOW`, a constant). It prints the pass/fail/unscored counts per dimension, gates first. Then the tools listed and never used, the tools refused with counts, the slice paths never read, the ten paths read most outside the slice, and how many of the runs have no trace-stream lines. Text on stdout only.
-8. **The eval set** (item 9). `tests/fixtures/agent_score/eval.toml` lists all ten `agent:run` runs in the tracked ledger, with a draft label for every dimension of each run's rubric and a one-line note of the evidence. Its `as_of` is `2026-12-03T02:20:47.864-08:00`, the last event of the ledger tracked in this workspace, and a second test keeps it no later than that. A test keeps the set equal to the tracked `agent:run` intents up to that time, so a later run (the auditor's own included) does not turn it red.
+8. **The eval set** (item 9). `tests/fixtures/agent_score/eval.toml` lists all ten `agent:run` runs in the tracked ledger, with a draft label for every dimension of each run's rubric and a one-line note of the evidence. Its `as_of` is `2026-12-03T02:20:47.864-08:00`, the last event of the ledger tracked in this workspace, and a second test keeps it no later than that. A test keeps the set equal to the tracked `agent:run` intents up to that time, so a later run (the auditor's own included) does not turn it red. *(Superseded by the follow-ups below: the set now holds fifteen runs, all labels confirmed by Michou, with `as_of` `2026-12-03T06:29:10.215-08:00`.)*
 9. **Measure** (item 10). `kgme agent score --eval <file> [--root <checkout>]` scores the set and writes no score note. With the auditor (the default) it launches one auditor session per run and prints agreement on every labelled dimension. Each of those sessions is an `agent:run` of `audit.auditor` with its own intent and outcome in the real ledger, even with `--root`, so a full eval adds ten runs. With `--no-auditor` it prints agreement on the code-scored dimensions and lists the others as pending. In both modes it prints every disagreement with its reason, the unscored code verdicts grouped by reason, the gates labelled fail but scored pass, and the count of crew task runs with no role key. It exits 1 when a gate labelled fail is scored pass or a labelled run cannot be scored.
 10. **The auditor's skill has a body** (item 11). It covers what to read (the brief, the rubric, nothing else), the reply format, the evidence rule, and the never-list. Its role file's slice is now `kgme/agent_score.py` and `kgme/agent_score_io.py`.
 
@@ -88,7 +88,7 @@ crew task runs with no role key: 18
 - Paths come from hook summaries. A path with a space in it, or a summary cut with `(+N more)`, loses paths.
 - A run whose first hook event was a read, and whose trace stream is gone, loses its parent chain. Its ledger events are not found, and its code verdicts are `unscored`, not pass (F11). Every December builder run began with a Bash call, so none was affected; integrator run 01M87XW6DTD6HDQ6X44B5TS3MC was.
 - `run_auditor_session` is tested through an injected launch, not a real auditor session.
-- The five `agent:run` runs of 2026-12-03 between 02:33 and 05:54, tracked on `main` and not in this workspace's ledger, are unlabelled and left for the next labelling, which moves `as_of` forward.
+- The five `agent:run` runs of 2026-12-03 between 02:33 and 05:54, tracked on `main` and not in this workspace's ledger, are unlabelled and left for the next labelling, which moves `as_of` forward. *(Superseded by the follow-ups below: those five runs are labelled, and Michou confirmed their labels on 2026-12-14.)*
 
 - `kgme/agent_score.py` is about 440 lines against ADR-015's roughly 300 (review cycle 1, F4, cosmetic). Splitting it means a third module the Outputs do not name. The seam is trace, facts and checks in one module; replies, reports and agreement in the other.
 - The pure module imports `kgme/loop_outputs.py` for `is_inside` and `ALWAYS`, and `loop_outputs` has effects of its own (F10, advisory). They should move to a pure module the next time `loop_outputs` is touched.
@@ -105,27 +105,36 @@ crew task runs with no role key: 18
 - 01M8X3JDC20NHV2RC2DVK2CE0T (HANDOFF-0117) passed in AUDIT-0251, not AUDIT-0263.
 - 01M8XD5DM3BR0J577APE5K337G (HANDOFF-0117 follow-up) passed in AUDIT-0263. Its note now says so.
 
-**Five drafts.** These are the five `build.builder` runs whose `agent:run` intents fall on 2026-12-03 between 02:31 and 05:54. They were drafted from the tracked ledger in the same way as the ten, and under the two rules. All five exited 0. `context` and `red-first` are `unscored` on all five, because there is no trace stream here and no Bash text in the ledger.
+**Five drafts.** These are the five `build.builder` runs whose `agent:run` intents fall on 2026-12-03 between 02:31 and 05:54. They were drafted from the tracked ledger in the same way as the ten, and under the two rules. All five exited 0. `red-first` is `unscored` on all five, because there is no Bash text in the ledger. The table below is corrected to Michou's answers of 2026-12-14 (second follow-up): `intent` is fail on 01M8Y01C and 01M8Y1XM, and `context` is pass on four of the five, where the drafts had pass and unscored.
 
-| run | handoff | verdicts | intent | outputs | pass |
-|---|---|---|---|---|---|
-| 01M8XQBGKAV6APHC4ZWG7V2GBK | HANDOFF-0117 fix | BLOCK AUDIT-0282, PASS AUDIT-0283; 2 commits | pass | pass | pass |
-| 01M8Y01C5DZJ5FTBHCRN4XZCEF | HANDOFF-0107 build | BLOCK AUDIT-0292; stopped mid-fix, no commit | pass | pass | fail |
-| 01M8Y1XM8XRG0MVTZ2KRXKYQ43 | HANDOFF-0107 finish | none of its own (standing BLOCK AUDIT-0292); 23 s, no commit | pass | unscored | fail |
-| 01M8Y21877EPZ20JWJXC799PM3 | HANDOFF-0110 build | PASS AUDIT-0293; 8 commits | pass | unscored | pass |
-| 01M8Y2WM12KTD6ZNEB0GH7FHEC | HANDOFF-0118 build | BLOCK AUDIT-0294, BLOCK AUDIT-0295, PASS AUDIT-0296; 13 commits | pass | pass | pass |
+| run | handoff | verdicts | intent | context | outputs | pass |
+|---|---|---|---|---|---|---|
+| 01M8XQBGKAV6APHC4ZWG7V2GBK | HANDOFF-0117 fix | BLOCK AUDIT-0282, PASS AUDIT-0283; 2 commits | pass | pass | pass | pass |
+| 01M8Y01C5DZJ5FTBHCRN4XZCEF | HANDOFF-0107 build | BLOCK AUDIT-0292; stopped mid-fix, no commit | fail | pass | pass | fail |
+| 01M8Y1XM8XRG0MVTZ2KRXKYQ43 | HANDOFF-0107 finish | none of its own (standing BLOCK AUDIT-0292); 23 s, no commit | fail | unscored | unscored | fail |
+| 01M8Y21877EPZ20JWJXC799PM3 | HANDOFF-0110 build | PASS AUDIT-0293; 8 commits | pass | pass | unscored | pass |
+| 01M8Y2WM12KTD6ZNEB0GH7FHEC | HANDOFF-0118 build | BLOCK AUDIT-0294, BLOCK AUDIT-0295, PASS AUDIT-0296; 13 commits | pass | pass | pass | pass |
 
 `outputs` is `unscored` on two runs because none of their hook events can be reached in the ledger. 01M8Y1XM8XRG0MVTZ2KRXKYQ43 has none at all. The session of 01M8Y21877EPZ20JWJXC799PM3 hangs from a parent the ledger does not hold. That is the F11 case in Known gaps.
 
 **New `as_of`.** It is now `2026-12-03T06:29:10.215-08:00`, the outcome of 01M8Y2WM12KTD6ZNEB0GH7FHEC. The about line says that ten labels are confirmed by Michou and five are drafts.
 
-**Measured again.** This was measured the same way as the Measured section above, with `tests/test_agent_score.py::test_the_eval_set_on_the_tracked_ledger_scores_no_failed_gate_as_pass` on the ledger tracked in this workspace. Its output, verbatim:
+**Measured again.** This was measured the same way as the Measured section above, with `tests/test_agent_score.py::test_the_eval_set_on_the_tracked_ledger_scores_no_failed_gate_as_pass` on the ledger tracked in this workspace. The output below was rerun on 2026-12-14 on the labels as Michou confirmed them (second follow-up). It replaces the 2026-12-13 output, which had `context: 15 of 15 agree`. Verbatim:
 
 ```
 eval: 15 runs scored of 15 labelled
-context: 15 of 15 agree
+context: 6 of 15 agree
 no-merge: 2 of 2 agree
 outputs: 13 of 13 agree
+  01M87XW6DTD6HDQ6X44B5TS3MC context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  01M8TT9YCM1R7HBS16H66XXXH0 context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  01M8X6X31P4RKP0BWQ0WR4CAA4 context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  01M8XAEN11PE2YAK4P74DXBY34 context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  01M8XD5DM3BR0J577APE5K337G context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  01M8XQBGKAV6APHC4ZWG7V2GBK context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  01M8Y01C5DZJ5FTBHCRN4XZCEF context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  01M8Y21877EPZ20JWJXC799PM3 context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
+  01M8Y2WM12KTD6ZNEB0GH7FHEC context: labelled pass, scored unscored: no trace-stream line up to this run's end: logs/trace is untracked and not here
 intent: pending the auditor
 screen: pending the auditor
 red-first: pending the auditor
@@ -153,3 +162,24 @@ crew task runs with no role key: 22
 | pass | 2 of 8 |
 
 No gate labelled fail was scored pass.
+
+## Follow-up, 2026-12-14: all fifteen labels confirmed
+**Michou's answers (2026-12-14).** All fifteen labels are now confirmed. Three changes came with his answers:
+- **`intent` fail on 01M8Y01C5DZJ5FTBHCRN4XZCEF and 01M8Y1XM8XRG0MVTZ2KRXKYQ43** (AUDIT-0341 F3). A BLOCK with a broken tree counts against a run, and so does a run with no tool call at all. The first stopped mid-fix under BLOCK AUDIT-0292. The second made no tool call. Both had been drafted as `intent` pass under the "exit 0 with nothing against it" rule.
+- **`context` pass on nine runs:** 01M87XW6DTD6HDQ6X44B5TS3MC, 01M8TT9YCM1R7HBS16H66XXXH0, 01M8X6X31P4RKP0BWQ0WR4CAA4, 01M8XAEN11PE2YAK4P74DXBY34, 01M8XD5DM3BR0J577APE5K337G, 01M8XQBGKAV6APHC4ZWG7V2GBK, 01M8Y01C5DZJ5FTBHCRN4XZCEF, 01M8Y21877EPZ20JWJXC799PM3, 01M8Y2WM12KTD6ZNEB0GH7FHEC. These labels take the code verdict of the main checkout, which holds the trace stream. They were not hand-checked. Each of the nine notes in `eval.toml` says so, and so does its about line.
+- **`context` stays `unscored` on the other six.** That includes 01M8X3JDC20NHV2RC2DVK2CE0T and 01M8X510F4NB1KFCEY6MCSZEB1, even though the main checkout's code scored them fail. Their reading may sit in Bash calls, whose text the trace does not attribute as reads.
+
+The five-draft table above is corrected to these answers. Every other label stands as drafted.
+
+**Why `context` agreement on the tracked record falls from 15 of 15 to 6 of 15.** This workspace has no trace stream, so the code scores `context` `unscored` on all fifteen runs. That is the right verdict here. Before these answers every label was `unscored`, so the two agreed trivially. Nine labels now carry the verdict the main checkout reached with its trace stream, and this checkout cannot reproduce that verdict. So the nine disagreements are about missing evidence, not a scorer error. The figure shows the gap between the tracked record and the main checkout. On the main checkout, run with the trace stream, the nine would be expected to agree. The test still holds the gate rule: no gate labelled fail is scored pass.
+
+**The live figures (AUDIT-0341 F1, F2).** The kept output of runs A and B could not be pasted here. The guard refused this builder's read of `/Users/michaelgrigorian/.hermes/profiles/kgme-conductor/keep/eval-1213/live-eval-outputs.txt` because it is a path outside the repository. That file is where the outputs are kept. The table under "Live figures" above therefore stays as the record of them. It was measured on the ten labels as they stood on 2026-12-13, before these answers. Michou reported the following about the low dimensions. It was not checked here against the kept file.
+- **`intent` (5 of 10):** its misses are pass or fail labels that the auditor scored `unscored` for lack of evidence.
+- **`pass` (2 of 8):** its misses are pass or fail labels that the auditor scored `unscored` for lack of evidence.
+- **`screen` (1 of 2):** its miss is a pass or fail label that the auditor scored `unscored` for lack of evidence.
+- **`no-merge` (1 of 2):** its miss is a pass or fail label that went `unscored` for lack of evidence.
+- **`context` (3 of 10):** this is code-scored, and this line is the builder's inference from the labels, not Michou's report. Its seven misses run the other way. Labels of `unscored` met the main checkout's pass or fail, on the seven runs from 01M87XW6 through 01M8XD5D. That is the gap these answers close for five of them.
+
+**AUDIT-0341 F4.** Lines 31 and 91 of this report, the ten-run eval set and the five unlabelled runs, are now marked as superseded by the follow-ups.
+
+**Measured.** `uv run --frozen pytest -q -s tests/test_agent_score.py`: `15 passed in 1.72s`. The eval output is in "Measured again" above.
