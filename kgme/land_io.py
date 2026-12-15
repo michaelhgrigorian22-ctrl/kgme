@@ -3,6 +3,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from kgme.review_io import gate_env, read_handoff_path
 from kgme.sync_git import run_git, write_lock
 
 LOCK_WAIT = merge_rules.LOCK_POLL_WAIT
+INDEX_WAIT, INDEX_POLL = 30.0, 0.25
 JOB = "land"
 ACTOR = "kgme.land"
 CHECK = "make check"
@@ -213,13 +215,71 @@ def read_completed(main: Path, report: str) -> str:
     return found["ts"] if found else events.now_iso()
 
 
-def read_report(main: Path, settings: dict, handoff: str, covered: list[land.Pass]) -> str:
+def run_index_git(args: list[str], main: Path, waits: list[float]) -> subprocess.CompletedProcess:
+    started = time.monotonic()
+    while True:
+        try:
+            done = run_git(args, main, extra_env={"LC_ALL": "C"})
+        except subprocess.CalledProcessError as error:
+            waited = time.monotonic() - started
+            if not land.index_held(str(error.stderr or "")) or waited >= INDEX_WAIT:
+                raise
+            time.sleep(INDEX_POLL)
+            continue
+        if time.monotonic() - started >= INDEX_POLL:
+            waits.append(time.monotonic() - started)
+        return done
+
+
+def read_merge_of(main: Path, head: str) -> str:
+    listed = ["rev-list", "--first-parent", "--merges", "--parents", f"{head}..{land.TRUNK}"]
+    for line in run_git(listed, main).stdout.splitlines():
+        shas = line.split()
+        if head in shas[2:]:
+            return shas[0]
+    return ""
+
+
+def read_added_reports(main: Path, settings: dict, head: str) -> list[tuple[str, str]]:
+    merged = read_merge_of(main, head)
+    if not merged:
+        return []
+    folder = paths.audit_dir(settings, main).relative_to(main).as_posix()
+    listed = ["--literal-pathspecs", "diff", "--name-only", "--no-renames", "--diff-filter=A"]
+    added = run_git([*listed, "-z", f"{merged}^1", merged, "--", folder], main).stdout
+    names = [p for p in added.split("\0") if p.endswith(".md")]
+    return [(rel, run_git(["show", f"{merged}:{rel}"], main).stdout) for rel in names]
+
+
+def read_report(
+    main: Path, settings: dict, handoff: str, covered: list[land.Pass], head: str
+) -> tuple[str, str]:
+    own = land.own_report(handoff, read_added_reports(main, settings, head))
     mine = land.owned(covered, handoff)
-    return read_audit_path(main, settings, mine[-1].audit) if mine and mine[-1].audit else ""
+    passed = read_audit_path(main, settings, mine[-1].audit) if mine and mine[-1].audit else ""
+    return own or passed, passed
+
+
+class RedClose(Exception):
+    pass
+
+
+def check_close(settings: dict, rel: str, text: str) -> None:
+    try:
+        red = land.close_findings(rel, text, settings)
+    except ValueError as error:
+        raise RedClose(str(error)) from error
+    if red:
+        raise RedClose("; ".join(red))
 
 
 def write_handoff(
-    main: Path, settings: dict, handoff: str, report: str, local: set[str]
+    main: Path,
+    settings: dict,
+    handoff: str,
+    reports: tuple[str, str],
+    local: set[str],
+    waits: list[float],
 ) -> list[str]:
     folder = paths.handoff_dir(settings, main)
     found = read_handoff_path(folder, handoff)
@@ -228,34 +288,40 @@ def write_handoff(
     moved = folder / "done" / found.name
     old = (folder / found.name).relative_to(main).as_posix()
     new = moved.relative_to(main).as_posix()
-    completed = read_completed(main, report)
+    report, passed = reports
+    completed = read_completed(main, passed or report)
     if found.parent == folder:
         text = found.read_text(encoding="utf-8")
         closed = land.closed_text(text, completed, report) if report else None
         if closed is None:
             return []
+        check_close(settings, new, closed)
         moved.parent.mkdir(parents=True, exist_ok=True)
-        run_git(["--literal-pathspecs", "mv", "--", old, new], main)
+        run_index_git(["--literal-pathspecs", "mv", "--", old, new], main, waits)
     elif found == moved and new in local:
         text = found.read_text(encoding="utf-8")
         closed = land.closed_text(text, completed, report) if report else None
+        check_close(settings, new, text if closed is None else closed)
     else:
         return []
     if closed is not None:
         moved.write_text(closed, encoding="utf-8")
-    run_git(["--literal-pathspecs", "add", "--", new], main)
+    run_index_git(["--literal-pathspecs", "add", "--", new], main, waits)
     return [old, new]
 
 
-def write_close(main: Path, settings: dict, handoff: str, covered: list[land.Pass]) -> str:
+def write_close(
+    main: Path, settings: dict, handoff: str, covered: list[land.Pass], head: str
+) -> str:
     units = {p.unit for p in covered}
     named = land.audits_of(read_events(settings, main), units)
     local = set(read_local(main))
     audits = [a for a in (read_audit_path(main, settings, i) for i in named) if a in local]
-    report = read_report(main, settings, handoff, covered)
+    reports = read_report(main, settings, handoff, covered, head)
+    waits: list[float] = []
+    moved = write_handoff(main, settings, handoff, reports, local, waits)
     if audits:
-        run_git(["--literal-pathspecs", "add", "--", *audits], main)
-    moved = write_handoff(main, settings, handoff, report, local)
+        run_index_git(["--literal-pathspecs", "add", "--", *audits], main, waits)
     staged = [*audits, *moved]
     closed = bool(moved)
     folder = paths.handoff_dir(settings, main)
@@ -265,8 +331,10 @@ def write_close(main: Path, settings: dict, handoff: str, covered: list[land.Pas
     if not staged:
         return f"nothing to file{kept}"
     message = f"land: close {handoff} with its review audits ({handoff})"
-    run_git(["--literal-pathspecs", "commit", "--quiet", "--message", message, "--", *staged], main)
-    return f"filed {len(audits)} audit(s)" + (", the handoff in done/" if closed else kept)
+    commit = ["--literal-pathspecs", "commit", "--quiet", "--message", message, "--", *staged]
+    run_index_git(commit, main, waits)
+    waited = f", after {sum(waits):.1f}s waiting for the index lock" if waits else ""
+    return f"filed {len(audits)} audit(s)" + (", the handoff in done/" if closed else kept) + waited
 
 
 def write_workspaces(
@@ -392,7 +460,10 @@ def run_locked(
     if not covered:
         return 0, f"{landed}; nothing of {handoff} left to file", "ok", []
     try:
-        filed = write_close(main, settings, handoff, covered)
+        filed = write_close(main, settings, handoff, covered, head)
+    except RedClose as red:
+        words = f"{token} {landed}; the close is not filed, lint is red: {red}"
+        return FAILED, f"{words}; fix it and run kgme land again to close", "error", []
     except GIT_ERRORS as error:
         again = "run kgme land again to finish"
         reason = read_reason(error)
