@@ -5,7 +5,9 @@ created: 2026-12-11T11:25:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-14T02:11:35-08:00
+report: docs/audit/2026-12-14-caps-and-status.md
 depends_on: []
 ---
 
