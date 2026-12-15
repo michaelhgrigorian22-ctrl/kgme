@@ -3,9 +3,12 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from kgme import review
+from kgme import lint, review
+from kgme.caps import check_caps, read_caps
+from kgme.frontmatter import parse_frontmatter
 
 TRUNK = "main"
+HELD_INDEX = re.compile(r"index\.lock'?: File exists")
 PROTECTED_FILES = (
     "kgme.toml", "CLAUDE.md", "AGENTS.md", "docs/charter.md", "kgme/approve.py", "kgme/land.py",
     "kgme/land_io.py", "kgme/policy.py", "kgme/loop_outputs.py", "kgme/session.py",
@@ -270,3 +273,26 @@ def closed_text(text: str, completed: str, report: str) -> str | None:
             done = ["status: done", f"completed: {completed}", f"report: {report}"]
             return "\n".join([*lines[:index], *done, *lines[index + 1 :]])
     return None
+
+
+def index_held(said: str) -> bool:
+    return HELD_INDEX.search(said) is not None
+
+
+def close_findings(rel: str, text: str, settings: dict) -> list[str]:
+    files = [(rel, text)]
+    tracks, caps = lint.read_tracks(settings), read_caps(settings)
+    found = lint.lint_files(files, tracks) + check_caps(files, caps)
+    return [f.line() for f in found if f.cls == "blocking"]
+
+
+def own_report(handoff: str, added: list[tuple[str, str]]) -> str:
+    named = []
+    for rel, text in added:
+        try:
+            data, _ = parse_frontmatter(text)
+        except ValueError:
+            continue
+        if data.get("handoff") == handoff:
+            named.append(rel)
+    return named[0] if len(named) == 1 else ""
