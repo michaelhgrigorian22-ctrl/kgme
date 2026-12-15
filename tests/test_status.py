@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from kgme import cli, config, events, ledger, lint, status
+from kgme.caps import read_caps
 
 FRONT = (
     "---\nid: STATUS\ntype: note\nstatus: active\ncreated: 2026-09-10T09:50:00-07:00\n"
@@ -255,7 +256,7 @@ def test_write_keeps_the_frontmatter_passes_lint_and_is_under_the_reader_cap(
     text = (base / "docs" / "STATUS.md").read_text()
     assert text.startswith(FRONT) and shown in text and "history" not in text
     settings = config.read_config(base / "kgme.toml")
-    assert len(text) < lint.read_caps(settings).limits["reader"]
+    assert len(text) < read_caps(settings).limits["reader"]
     found = lint.lint_files([("docs/STATUS.md", text)], lint.read_tracks(settings))
     assert [f for f in found if f.cls == "blocking"] == []
     again, _ = run_cli(base, monkeypatch, capsys, "--write")
@@ -269,3 +270,101 @@ def test_write_refuses_a_status_without_frontmatter(tmp_path: Path, monkeypatch,
     code, _ = run_cli(base, monkeypatch, capsys, "--write")
     assert code == 2
     assert (base / "docs" / "STATUS.md").read_text() == "# no frontmatter\n"
+
+
+def halted(clock: Clock, number: int, unit: str) -> list[dict]:
+    job = f"review:HANDOFF-{number:04d}:{unit}"
+    outcome = f"{job} cycle 1 BLOCK blocking=F1 audit=AUDIT-{number:04d}"
+    halt = f"{job} HALT after cycle 1: {'the same diff again ' * 2}"
+    return [
+        clock.event("outcome", job, "cycle:1", outcome, status="ok", class_="blocking"),
+        clock.event("note", job, f"halt:HANDOFF-{number:04d}:1", halt, class_="blocking"),
+    ]
+
+
+def write_halts(base: Path, numbers: range, unit: str) -> None:
+    clock = Clock()
+    for number in numbers:
+        name = f"2026-12-12-h{number:04d}.md"
+        (base / "docs" / "handoff" / name).write_text(handoff(number, "open"))
+        for event in halted(clock, number, unit):
+            ledger.append(event, dirs_of(base))
+
+
+@pytest.mark.blocking
+def test_a_hundred_open_handoffs_with_long_units_stay_under_the_reader_cap(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    base = write_tree(tmp_path)
+    write_halts(base, range(1000, 1100), "u" * 100)
+    _, out = run_cli(base, monkeypatch, capsys)
+    reader = read_caps(config.read_config(base / "kgme.toml")).limits["reader"]
+    assert len(out) < reader
+    assert len(out) <= status.WORST_CHARS < reader
+    assert len(out.splitlines()) < status.MAX_LINES
+
+
+@pytest.mark.blocking
+def test_eleven_waits_print_ten_and_a_count_line(tmp_path: Path, monkeypatch, capsys) -> None:
+    base = write_tree(tmp_path)
+    write_halts(base, range(1000, 1011), "build")
+    _, out = run_cli(base, monkeypatch, capsys)
+    waits = out.split("## Waits on Michou\n", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in waits.splitlines() if line.startswith("- ")]
+    assert len(rows) == status.WAITS_SHOWN + 1
+    assert all("kgme review override" in line for line in rows[:-1])
+    assert rows[-1] == "- and 1 more waiting"
+
+
+@pytest.mark.blocking
+def test_a_hand_merge_is_a_landing_and_a_kgme_land_is_listed_once(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    base = write_tree(tmp_path)
+    git(base, "init", "-q", "-b", "main")
+    git(base, "add", "kgme.toml")
+    git(base, "commit", "-q", "-m", "one")
+    heads = {}
+    for name in ("crew/HANDOFF-0905/build", "crew/HANDOFF-0906/integration"):
+        git(base, "checkout", "-q", "-b", name, "main")
+        git(base, "commit", "-q", "--allow-empty", "-m", f"work on {name}")
+        heads[name] = git(base, "rev-parse", "HEAD")
+        git(base, "checkout", "-q", "main")
+    by_hand = "Merge crew/HANDOFF-0905/build (HANDOFF-0905)"
+    git(base, "merge", "-q", "--no-ff", "-m", by_hand, "crew/HANDOFF-0905/build")
+    landed = heads["crew/HANDOFF-0906/integration"][:12]
+    by_land = f"land: merge crew/HANDOFF-0906/integration at {landed} (HANDOFF-0906)"
+    git(base, "merge", "-q", "--no-ff", "-m", by_land, "crew/HANDOFF-0906/integration")
+    hand_sha = git(base, "rev-parse", "HEAD~1")
+    note = f"proven={landed} merged crew/HANDOFF-0906/integration; the close follows"
+    event = Clock().event("note", "land:HANDOFF-0906", "land:HANDOFF-0906", note)
+    ledger.append(event, dirs_of(base))
+    _, out = run_cli(base, monkeypatch, capsys)
+    landings = out.split("## Last landings\n", 1)[1]
+    rows = [line for line in landings.splitlines() if line.startswith("- ")]
+    assert len(rows) == 2
+    assert "HANDOFF-0906" in rows[0] and f"proven={landed} merged" in rows[0]
+    assert "HANDOFF-0905" in rows[1] and hand_sha[:12] in rows[1]
+
+
+@pytest.mark.blocking
+def test_an_unreadable_handoff_and_a_failed_git_call_each_say_one_line(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    base = write_tree(tmp_path)
+    (base / "docs" / "handoff" / "2026-12-12-broken.md").write_text("---\nid: [\n---\n")
+    real = config.read_config
+    monkeypatch.setattr(config, "read_config", lambda path=None: real(base / "kgme.toml"))
+    assert cli.main(["status", "--base", str(base)]) == 0
+    said = capsys.readouterr().err.splitlines()
+    assert len([line for line in said if "2026-12-12-broken.md" in line]) == 1
+    assert len([line for line in said if "git for-each-ref failed" in line]) == 1
+    assert len([line for line in said if "git log failed" in line]) == 1
+
+
+@pytest.mark.blocking
+def test_the_help_lists_status_and_commit(capsys) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "kgme status" in out and "kgme commit" in out

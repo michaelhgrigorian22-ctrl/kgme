@@ -113,6 +113,7 @@ def run_lint(args: argparse.Namespace) -> int:
     from pathlib import Path
 
     from kgme import config, lint, paths, vault
+    from kgme.caps import check_caps, read_caps
 
     settings = config.read_config()
     section = settings["lint"]
@@ -127,7 +128,7 @@ def run_lint(args: argparse.Namespace) -> int:
     skipped = 0
     try:
         tracks = lint.read_tracks(settings)
-        caps = lint.read_caps(settings)
+        caps = read_caps(settings)
         if args.all:
             notes = vault.read_notes(roots, exempt, skip_dirs, base)
         else:
@@ -135,12 +136,17 @@ def run_lint(args: argparse.Namespace) -> int:
     except (FileNotFoundError, ValueError) as error:
         print(f"kgme lint: {error}", file=sys.stderr)
         return 2
-    findings = lint.lint_files(notes, tracks) + lint.check_caps(notes, caps)
+    findings = lint.lint_files(notes, tracks) + check_caps(notes, caps)
     if not args.root:
         skills = vault.read_skills(base, index=not args.all)
-        created = vault.read_skill_created(base)
+        try:
+            created = vault.read_skill_created(base)
+        except subprocess.CalledProcessError as error:
+            said = error.stderr.decode("utf-8", "replace").strip() or f"exit {error.returncode}"
+            print(f"kgme lint: git could not date the skills: {said}", file=sys.stderr)
+            return 2
         now = datetime.now(UTC)
-        findings += lint.check_caps(skills, caps, created, now)
+        findings += check_caps(skills, caps, created, now)
     if not args.root and (base / "CLAUDE.md").is_file():
         from datetime import date
 
@@ -494,12 +500,12 @@ def run_commit(argv: list[str]) -> int:
 
 
 def run_status(argv: list[str]) -> int:
-    from kgme import config, paths, status
+    from kgme import config, paths, status_io
     from kgme.cli_parser import build_status_parser
 
     args = build_status_parser().parse_args(argv)
     base = Path(args.base).resolve() if args.base else paths.root()
-    return status.run_status(base, config.read_config(), args.write)
+    return status_io.run_status(base, config.read_config(), args.write)
 
 
 def run_land(argv: list[str]) -> int:

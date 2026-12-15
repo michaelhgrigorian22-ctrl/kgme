@@ -117,21 +117,28 @@ def read_skills(base: Path, index: bool = True) -> list[tuple[str, str]]:
     return read_texts(found, base)
 
 
+def read_skill_log(base: Path) -> subprocess.CompletedProcess:
+    command = ["git", "-c", "core.quotepath=off", "log", "--reverse", "-M", "--diff-filter=AR"]
+    command += ["--format=%x00%cI", "--name-status", "--", "skills"]
+    return subprocess.run(command, cwd=base, capture_output=True, check=False)
+
+
+def read_committed(base: Path) -> bool:
+    command = ["git", "rev-parse", "--verify", "--quiet", "HEAD"]
+    return subprocess.run(command, cwd=base, capture_output=True, check=False).returncode == 0
+
+
 def read_skill_created(base: Path) -> dict[str, datetime]:
+    from kgme.caps import skill_dates
+
     if not base.is_dir():
         return {}
-    command = ["git", "-c", "core.quotepath=off", "log", "--no-renames", "--diff-filter=A"]
-    command += ["--format=%x00%cI", "--name-only", "--", "skills"]
-    done = subprocess.run(command, cwd=base, capture_output=True, check=False)
-    if done.returncode != 0:
-        return {}
-    found: dict[str, datetime] = {}
-    for block in done.stdout.decode().split("\0")[1:]:
-        stamp, *names = block.strip().splitlines()
-        for name in names:
-            if name:
-                found[name] = datetime.fromisoformat(stamp)
-    return found
+    done = read_skill_log(base)
+    if done.returncode == 0:
+        return skill_dates(done.stdout.decode("utf-8", "surrogateescape"))
+    if read_committed(base):
+        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    return {}
 
 
 def with_folders(names: list[str]) -> frozenset[str]:

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from kgme import cli, config, lint, vault
+from kgme.caps import CAPS_DEFAULT, Caps, check_caps, read_caps
 
 SINCE = date(2026, 12, 1)
 AFTER = (SINCE + timedelta(days=10)).isoformat() + "T09:00:00-08:00"
@@ -20,20 +21,20 @@ def adr(created: str | None, length: int) -> str:
     return head + "x" * (length - len(head) - 1) + "\n"
 
 
-def cap_findings(files: list[tuple[str, str]], caps: lint.Caps) -> list[tuple[str, str]]:
-    return [(f.path, f.cls) for f in lint.check_caps(files, caps) if f.rule == "cap"]
+def cap_findings(files: list[tuple[str, str]], caps: Caps) -> list[tuple[str, str]]:
+    return [(f.path, f.cls) for f in check_caps(files, caps) if f.rule == "cap"]
 
 
 def cap_findings_at(
-    files: list[tuple[str, str]], caps: lint.Caps, created: dict[str, datetime], now: datetime
+    files: list[tuple[str, str]], caps: Caps, created: dict[str, datetime], now: datetime
 ) -> list[tuple[str, str]]:
-    found = lint.check_caps(files, caps, created, now)
+    found = check_caps(files, caps, created, now)
     return [(f.path, f.cls) for f in found if f.rule == "cap"]
 
 
 @pytest.mark.blocking
 def test_one_over_the_cap_after_since_blocks_before_is_advisory_at_is_clean() -> None:
-    caps = lint.read_caps({"caps": {"since": SINCE}})
+    caps = read_caps({"caps": {"since": SINCE}})
     limit = caps.limits["adr"]
     rel = "docs/adr/ADR-099-x.md"
     assert len(adr(AFTER, limit + 1)) == limit + 1
@@ -44,8 +45,8 @@ def test_one_over_the_cap_after_since_blocks_before_is_advisory_at_is_clean() ->
 
 @pytest.mark.blocking
 def test_no_caps_table_applies_the_defaults_and_nothing_blocks() -> None:
-    caps = lint.read_caps({})
-    assert caps.limits == lint.CAPS_DEFAULT and caps.since is None
+    caps = read_caps({})
+    assert caps.limits == CAPS_DEFAULT and caps.since is None
     files = [
         ("docs/adr/ADR-099-x.md", adr(AFTER, caps.limits["adr"] + 1)),
         ("docs/handoff/done/x.md", adr(AFTER, caps.limits["handoff"] + 1)),
@@ -57,22 +58,22 @@ def test_no_caps_table_applies_the_defaults_and_nothing_blocks() -> None:
 
 @pytest.mark.blocking
 def test_keys_override_the_defaults_and_bad_values_are_loud() -> None:
-    caps = lint.read_caps({"caps": {"adr": 10, "since": "2026-12-01T00:00:00-08:00"}})
-    assert caps.limits == {**lint.CAPS_DEFAULT, "adr": 10}
+    caps = read_caps({"caps": {"adr": 10, "since": "2026-12-01T00:00:00-08:00"}})
+    assert caps.limits == {**CAPS_DEFAULT, "adr": 10}
     bad = ({"adrs": 10}, {"adr": "10"}, {"adr": True}, {"adr": 0}, {"since": "2026-12-01T00:00"})
     for table in bad:
         with pytest.raises(ValueError):
-            lint.read_caps({"caps": table})
+            read_caps({"caps": table})
 
 
 @pytest.mark.blocking
 def test_a_since_day_is_inclusive_and_a_since_instant_is_strict() -> None:
     rel = "docs/adr/ADR-099-x.md"
-    day = lint.read_caps({"caps": {"since": SINCE}})
+    day = read_caps({"caps": {"since": SINCE}})
     on_the_day = SINCE.isoformat() + "T00:30:00-08:00"
     over = adr(on_the_day, day.limits["adr"] + 1)
     assert cap_findings([(rel, over)], day) == [(rel, "blocking")]
-    instant = lint.read_caps({"caps": {"since": on_the_day}})
+    instant = read_caps({"caps": {"since": on_the_day}})
     later = SINCE.isoformat() + "T00:30:01-08:00"
     at = adr(on_the_day, instant.limits["adr"] + 1)
     after = adr(later, instant.limits["adr"] + 1)
@@ -84,12 +85,12 @@ def test_a_since_day_is_inclusive_and_a_since_instant_is_strict() -> None:
 def test_a_caps_key_that_is_not_a_table_is_a_value_error() -> None:
     for value in (3, "x", [1]):
         with pytest.raises(ValueError):
-            lint.read_caps({"caps": value})
+            read_caps({"caps": value})
 
 
 @pytest.mark.blocking
 def test_a_skill_counts_from_its_first_commit_and_other_paths_are_not_measured() -> None:
-    caps = lint.read_caps({"caps": {"since": SINCE}})
+    caps = read_caps({"caps": {"since": SINCE}})
     long = adr(None, max(caps.limits.values()) + 1)
     files = [
         ("skills/x/SKILL.md", long),
@@ -134,7 +135,7 @@ def git(base: Path, *args: str, when: str | None = None) -> None:
 def test_a_skill_one_over_blocks_after_since_and_uncommitted_and_not_before(
     tmp_path: Path,
 ) -> None:
-    caps = lint.read_caps({"caps": {"since": SINCE}})
+    caps = read_caps({"caps": {"since": SINCE}})
     text = "s" * (caps.limits["skill"] + 1)
     for name in ("old", "new", "loose"):
         (tmp_path / "skills" / name).mkdir(parents=True)
@@ -167,7 +168,7 @@ def test_a_skill_one_over_blocks_after_since_and_uncommitted_and_not_before(
 
 @pytest.mark.blocking
 def test_lint_files_without_caps_reports_no_cap() -> None:
-    long = adr(AFTER, max(lint.CAPS_DEFAULT.values()) + 1)
+    long = adr(AFTER, max(CAPS_DEFAULT.values()) + 1)
     assert not [f for f in lint.lint_files([("docs/adr/ADR-099-x.md", long)]) if f.rule == "cap"]
 
 
@@ -204,7 +205,7 @@ def test_the_cli_blocks_an_adr_and_an_uncommitted_skill(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
     base = write_tree(tmp_path, SINCE.isoformat())
-    caps = lint.read_caps(config.read_config(base / "kgme.toml"))
+    caps = read_caps(config.read_config(base / "kgme.toml"))
     fields = "status: accepted\ntier: 2\nsource: stated\nauthor: human\nsupersedes: []\n"
     text = adr(AFTER, caps.limits["adr"] + 1 - len(fields)).replace("---\nx", fields + "---\nx")
     assert len(text) == caps.limits["adr"] + 1
@@ -224,9 +225,53 @@ def test_the_cli_blocks_an_adr_and_an_uncommitted_skill(
 @pytest.mark.blocking
 def test_the_cli_without_a_table_never_blocks_on_a_cap(tmp_path: Path, monkeypatch, capsys) -> None:
     base = write_tree(tmp_path, None)
-    (base / "skills" / "a" / "SKILL.md").write_text("s" * (lint.CAPS_DEFAULT["skill"] + 1))
+    (base / "skills" / "a" / "SKILL.md").write_text("s" * (CAPS_DEFAULT["skill"] + 1))
     code, out = run_cli(base, monkeypatch, capsys)
     assert code == 0 and not [line for line in out if ": cap [blocking]" in line]
     assert any(line.startswith("skills/a/SKILL.md: cap [advisory]") for line in out)
     code, quiet = run_cli(base, monkeypatch, capsys, "--quiet")
     assert quiet == [out[-1]]
+
+
+@pytest.mark.blocking
+def test_a_skill_moved_after_since_keeps_its_first_date(tmp_path: Path) -> None:
+    caps = read_caps({"caps": {"since": SINCE}})
+    text = "s" * (caps.limits["skill"] + 1)
+    (tmp_path / "skills" / "old").mkdir(parents=True)
+    (tmp_path / "skills" / "old" / "SKILL.md").write_text(text)
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "skills/old/SKILL.md")
+    git(tmp_path, "commit", "-q", "-m", "old", when=BEFORE)
+    (tmp_path / "skills" / "moved").mkdir()
+    git(tmp_path, "mv", "skills/old/SKILL.md", "skills/moved/SKILL.md")
+    git(tmp_path, "commit", "-q", "-m", "move", when=AFTER)
+    created = vault.read_skill_created(tmp_path)
+    assert created.get("skills/moved/SKILL.md") == datetime.fromisoformat(BEFORE)
+    files = [("skills/moved/SKILL.md", text)]
+    now = datetime.now(UTC)
+    assert cap_findings_at(files, caps, created, now) == [("skills/moved/SKILL.md", "advisory")]
+
+
+@pytest.mark.blocking
+def test_a_failed_dating_call_in_a_checkout_exits_2_with_gits_message(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    base = write_tree(tmp_path, SINCE.isoformat())
+    (base / "skills" / "a" / "SKILL.md").write_text("s" * (CAPS_DEFAULT["skill"] + 1))
+    git(base, "init", "-q")
+    git(base, "add", "kgme.toml", "skills/a/SKILL.md")
+    git(base, "commit", "-q", "-m", "one", when=BEFORE)
+    said = "fatal: bad object refs/heads/main"
+    real = subprocess.run
+
+    def failing(command, *args, **kwargs):
+        if isinstance(command, list) and "log" in command and "skills" in command:
+            return subprocess.CompletedProcess(command, 128, b"", said.encode() + b"\n")
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", failing)
+    read = config.read_config
+    monkeypatch.setattr(config, "read_config", lambda path=None: read(base / "kgme.toml"))
+    code = cli.main(["lint", "--base", str(base), "--all"])
+    assert code == 2
+    assert said in capsys.readouterr().err
