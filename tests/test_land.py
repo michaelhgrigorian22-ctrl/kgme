@@ -2,6 +2,7 @@ import fcntl
 import os
 import subprocess
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -609,3 +610,68 @@ def test_a_builder_not_recorded_at_start_stays_unknown_whatever_the_config(
     assert code == 2, out
     assert f"the builder model of {HANDOFF} is unknown" in out
     assert state(fx) == before
+
+
+HOLD_ONCE = """#!/bin/sh
+dir="$(git rev-parse --git-dir)"
+[ -e "$dir/held-once" ] && exit 0
+touch "$dir/held-once" "$dir/index.lock"
+(sleep 2; rm -f "$dir/index.lock") >/dev/null 2>&1 &
+exit 0
+"""
+
+
+def land_outcomes(fx: Fixture) -> list[str]:
+    found = ledger.read(dirs(fx), stream="ledger")
+    return [e["status"] for e in found if e["job"] == f"land:{HANDOFF}" and e["kind"] == "outcome"]
+
+
+def test_a_close_waits_for_an_index_held_after_the_merge_commit(fx: Fixture, capsys) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    hooks = fx.main.parent / "hooks"
+    write(hooks, "post-commit", HOLD_ONCE)
+    (hooks / "post-commit").chmod(0o755)
+    git(fx.main, "config", "core.hooksPath", str(hooks))
+    code, out = land_now(fx, capsys)
+    assert code == 0, out
+    assert "waiting for the index lock" in out
+    assert (fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name).exists()
+    assert land_outcomes(fx) == ["ok"]
+
+
+def test_a_close_that_turns_lint_red_keeps_the_merge_and_the_handoff_open(
+    fx: Fixture, capsys
+) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    fx.settings["caps"] = {"handoff": len(TOY) + 10, "since": date(2026, 1, 1)}
+    edited = TOY.replace("# A toy", "# A toy!")
+    write(fx.main, HANDOFF_REL, edited)
+    code, out = land_now(fx, capsys)
+    assert code == 1, out
+    assert "lint" in out and "over the handoff cap" in out
+    assert "VALUE = 1" in git(fx.main, "show", "HEAD:kgme/tool.py")
+    assert (fx.main / HANDOFF_REL).read_text() == edited
+    assert git(fx.main, "ls-files", HANDOFF_REL) == HANDOFF_REL
+    assert not (fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name).exists()
+    assert subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=fx.main).returncode == 0
+    del fx.settings["caps"]
+    again, said = land_now(fx, capsys)
+    assert again == 0, said
+    done = f"docs/handoff/done/{Path(HANDOFF_REL).name}"
+    assert "status: done" in git(fx.main, "show", f"HEAD:{done}")
+    assert land_outcomes(fx) == ["error", "ok"]
+
+
+def test_a_diff_that_adds_its_own_report_is_named_by_the_done_handoff(fx: Fixture, capsys) -> None:
+    build(fx, "kgme/tool.py", "VALUE = 1\n")
+    own = "docs/audit/2026-12-14-toy.md"
+    report = (
+        f"---\nid: AUDIT-0950\ntype: report\nhandoff: {HANDOFF}\n"
+        "created: 2026-12-14T11:00:00-08:00\n---\n\n# The toy\n"
+    )
+    build(fx, own, report)
+    code, out = land_now(fx, capsys)
+    assert code == 0, out
+    text = (fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name).read_text()
+    assert f"report: {own}" in text
+    assert "completed: 2026-12-14T10:02:00-08:00" in text
