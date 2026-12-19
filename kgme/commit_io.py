@@ -22,6 +22,7 @@ OPERATIONS = (
 )
 PUSH_WAIT = sync_git.GIT_TIMEOUT
 LINT_LINES = 20
+FAILURES = (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError)
 
 
 def read_toplevel(base: Path) -> Path | None:
@@ -77,15 +78,23 @@ def read_entry(repo: Path, rel: str) -> commit.Entry:
     in_head = run_git(["cat-file", "-e", f"HEAD:{rel}"], repo, check=False).returncode == 0
     is_dir = target.is_dir()
     data = target.read_bytes() if exists and not is_dir else None
-    committed = frontmatter_of(run_git(["show", f"HEAD:{rel}"], repo).stdout) if in_head else {}
+    head_text = read_committed_text(repo, rel) if in_head else ""
+    committed = frontmatter_of(head_text) if in_head else {}
     text = data.decode("utf-8", "replace") if data is not None else ""
     working = frontmatter_of(text) if data is not None else {}
     changed = not is_dir and (not in_head or data is None or read_differs(repo, rel))
     digest = hashlib.sha256(data).hexdigest() if data is not None else None
     return commit.Entry(
         rel, in_head, exists, is_dir, changed, committed, working, digest,
-        breaks=commit.line_breaks(text),
+        breaks=commit.line_breaks(text), committed_breaks=commit.line_breaks(head_text),
     )  # fmt: skip
+
+
+def read_committed_text(repo: Path, rel: str) -> str:
+    args = ["git", "--literal-pathspecs", "cat-file", "blob", f"HEAD:{rel}"]
+    done = subprocess.run(args, cwd=repo, capture_output=True, check=True,
+                          timeout=sync_git.GIT_TIMEOUT)  # fmt: skip
+    return done.stdout.decode("utf-8", "replace")
 
 
 def read_differs(repo: Path, rel: str) -> bool:
@@ -144,11 +153,27 @@ def read_facts(repo: Path, rels: list[str], message: str | None) -> tuple[commit
     return facts, lines
 
 
-def write_commit(repo: Path, rels: list[str], message: str) -> str:
+def write_commit(repo: Path, rels: list[str], message: str) -> None:
     run_git(["--literal-pathspecs", "add", "--", *rels], repo)
     args = ["--literal-pathspecs", "commit", "--quiet", "--message", message, "--", *rels]
     run_git(args, repo)
-    return sync_git.read_head(repo)
+
+
+def reason_of(error: Exception) -> str:
+    return str(getattr(error, "stderr", "") or error).strip()
+
+
+def read_landed(repo: Path, push_wait: float) -> dict:
+    landed = {"commit": None, "pushed": None}
+    try:
+        landed["commit"] = sync_git.read_head(repo)
+    except FAILURES as error:
+        landed["commit_error"] = reason_of(error)
+    try:
+        landed["pushed"] = read_pushed(repo, push_wait)
+    except FAILURES as error:
+        landed["push_error"] = reason_of(error)
+    return landed
 
 
 def read_pushed(repo: Path, wait: float) -> bool:
@@ -177,16 +202,25 @@ def make(kind: str, run_id: str, summary: str, **more) -> dict:
 
 def write_outcome(
     repo: Path, settings: dict, dirs: ledger.Dirs, run_id: str, intent_id: str, outcome: dict
-) -> None:
-    record = ledger.read_record_root(repo)
-    ref, digest = review_io.write_payload(
-        paths.payloads_dir(settings, record), f"commit-{run_id}.json", outcome["text"], record
-    )
-    event = make(
-        "outcome", run_id, outcome["summary"], status=outcome["status"], class_=outcome["class"],
-        ref=intent_id, parent=intent_id, payload_ref=ref, payload_sha256=digest,
-    )  # fmt: skip
-    ledger.append(event, dirs)
+) -> bool:
+    fields = {"status": outcome["status"], "class_": outcome["class"], "ref": intent_id,
+              "parent": intent_id}  # fmt: skip
+    try:
+        record = ledger.read_record_root(repo)
+        ref, digest = review_io.write_payload(
+            paths.payloads_dir(settings, record), f"commit-{run_id}.json", outcome["text"], record
+        )
+        event = make("outcome", run_id, outcome["summary"], payload_ref=ref,
+                     payload_sha256=digest, **fields)  # fmt: skip
+        ledger.append(event, dirs)
+        return True
+    except (OSError, ValueError):
+        pass
+    try:
+        ledger.append(make("outcome", run_id, outcome["short"], **fields), dirs)
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def run_commit(
@@ -202,33 +236,41 @@ def run_commit(
     run_id = new_ulid()
     intent = make("intent", run_id, f"kgme commit {mode}: {len(rels)} path(s)")
     intent_id = ledger.append(intent, dirs)
+    landed = None
     try:
         facts, lines = read_facts(repo, rels, message)
         failed = commit.check(facts)
-        sha, pushed = None, None
         if not failed and message is not None:
-            sha = write_commit(repo, rels, message)
-            pushed = read_pushed(repo, push_wait)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as error:
-        reason = str(getattr(error, "stderr", "") or error).strip()
+            write_commit(repo, rels, message)
+            landed = read_landed(repo, push_wait)
+    except FAILURES as error:
+        reason = reason_of(error)
         text = commit.error_payload(rels, reason, conductor.record())
         outcome = {"summary": f"kgme commit {mode}: could not run: {reason}", "status": "error",
-                   "class": events.classify_failure(reason), "text": text}  # fmt: skip
-        write_outcome(repo, settings, dirs, run_id, intent_id, outcome)
+                   "class": events.classify_failure(reason), "text": text,
+                   "short": commit.short_summary(mode, None)}  # fmt: skip
+        if not write_outcome(repo, settings, dirs, run_id, intent_id, outcome):
+            print("kgme commit: the outcome could not be written", file=sys.stderr)
         print(f"kgme commit: could not run: {reason}", file=sys.stderr)
         return 2
-    verdict = commit.verdict(failed)
-    landed = f" {sha}, pushed {'yes' if pushed else 'not yet'}" if sha else ""
+    sha = landed["commit"] if landed else None
+    shown = commit.landing(landed)
     outcome = {
-        "summary": f"kgme commit {mode}: {verdict}{landed}" + (f"; {failed[0]}" if failed else ""),
+        "summary": f"kgme commit {mode}: {commit.verdict(failed)}{shown}"
+        + (f"; {failed[0]}" if failed else ""),
         "status": "refused" if failed else "ok",
         "class": "blocking" if failed else None,
         "text": commit.payload(
-            facts.entries, failed, sha, pushed, lines[-LINT_LINES:], conductor.record()
+            facts.entries, failed, sha, landed["pushed"] if landed else None, lines[-LINT_LINES:],
+            {**conductor.record(), **commit.landing_errors(landed)},
         ),
-    }
-    write_outcome(repo, settings, dirs, run_id, intent_id, outcome)
+        "short": commit.short_summary(mode, sha),
+    }  # fmt: skip
+    written = write_outcome(repo, settings, dirs, run_id, intent_id, outcome)
     print(commit.render(failed))
-    if sha:
-        print(f"committed {sha}; pushed: {'yes' if pushed else 'not yet'}")
+    if landed:
+        print(commit.committed_line(landed))
+    if not written:
+        print(f"kgme commit: the outcome could not be written; landed {sha}", file=sys.stderr)
+        return 2
     return 1 if failed else 0
