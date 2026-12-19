@@ -5,7 +5,9 @@ created: 2026-12-11T16:24:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-14T00:39:44-08:00
+report: docs/audit/2026-12-13-fixture-config.md
 depends_on: [HANDOFF-0110]
 ---
 
