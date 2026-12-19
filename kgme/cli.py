@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(argv[1:])
     if argv[:1] == ["land"]:
         return run_land(argv[1:])
+    if argv[:1] == ["hook-errors"]:
+        return run_hook_errors(argv[1:])
     if argv[:1] == ["handoff"]:
         return run_handoff(argv[1:])
     args = build_parser().parse_args(argv)
@@ -190,6 +192,7 @@ def run_review(args: argparse.Namespace) -> int:
 
     from kgme import config, ledger, paths, review, review_io, review_run
 
+    started = datetime.now().astimezone().isoformat(timespec="milliseconds")
     refused = ledger.read_worktree_refusal(paths.root())
     if refused:
         print(f"kgme review: {refused}", file=sys.stderr)
@@ -253,7 +256,7 @@ def run_review(args: argparse.Namespace) -> int:
     # the settled rulings this cycle knew before its gate, named in its intent (cycle 2 F8)
     seen = review.loop_state(review_io.read_handoff_events(args.handoff, places.dirs)).rulings
     if not args.skip_check and not args.dry_run:
-        code, output, tree = review_io.run_make_check(places.tree)
+        code, output, tree = review_io.run_make_check(places.tree, since=started)
         if code != 0:
             print(output[-1500:], file=sys.stderr)
             print("kgme review: make check failed; a red gate is not reviewed", file=sys.stderr)
@@ -506,6 +509,27 @@ def run_status(argv: list[str]) -> int:
     args = build_status_parser().parse_args(argv)
     base = Path(args.base).resolve() if args.base else paths.root()
     return status_io.run_status(base, config.read_config(), args.write)
+
+
+def run_hook_errors(argv: list[str]) -> int:
+    from kgme import config, paths, review_io
+    from kgme.cli_parser import build_hook_errors_parser
+
+    args = build_hook_errors_parser().parse_args(argv)
+    since = None
+    if args.since:
+        try:
+            since = datetime.fromisoformat(args.since)
+        except ValueError:
+            since = None
+        if since is None or since.tzinfo is None:
+            print(
+                f"kgme hook-errors: --since {args.since} is not an ISO 8601 instant with an offset",
+                file=sys.stderr,
+            )
+            return 2
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return review_io.run_hook_errors(review_io.hook_errors_path(config.read_config(), base), since)
 
 
 def run_land(argv: list[str]) -> int:
