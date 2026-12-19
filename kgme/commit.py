@@ -31,6 +31,7 @@ class Entry:
     sha256: str | None
     respelled: str | None = None
     breaks: tuple[str, ...] = ()
+    committed_breaks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -134,10 +135,16 @@ def check_scans(diff: str) -> list[str]:
 
 
 def check_breaks(entries: tuple[Entry, ...]) -> list[str]:
-    return [
+    working = [
         f"(d) scans: {e.path} holds the line boundary {name}; git would split its lines"
         for e in entries
         for name in e.breaks
+    ]
+    return working + [
+        f"(d) scans: {e.path} as committed holds the line boundary {name}; git would split "
+        "its removed lines"
+        for e in entries
+        for name in e.committed_breaks
     ]
 
 
@@ -145,18 +152,28 @@ def check_approved(entries: tuple[Entry, ...]) -> list[str]:
     failed = []
     for e in entries:
         if e.path.startswith(ADR_DIR):
-            if e.committed.get("status") == "accepted":
-                failed.append(f"(e) approved: {e.path} is an accepted ADR; it is Michou's")
-            elif e.working.get("status") == "accepted":
-                failed.append(f"(e) approved: {e.path} would accept an ADR; acceptance is Michou's")
+            failed += check_adr(e)
         if e.path.startswith(HANDOFF_DIR):
             failed += check_handoff(e)
     return failed
 
 
-def check_handoff(e: Entry) -> list[str]:
+def sides_of(e: Entry) -> list[dict]:
     present = ((e.committed, e.in_head), (e.working, e.exists))
-    sides = [fm for fm, here in present if here] or [{}]
+    return [fm for fm, here in present if here] or [{}]
+
+
+def check_adr(e: Entry) -> list[str]:
+    if e.in_head and e.committed.get("status") != "proposed":
+        status = e.committed.get("status") or "no readable status"
+        return [f"(e) approved: {e.path} is an ADR committed with {status}; it is Michou's"]
+    if any(fm.get("status") != "proposed" for fm in sides_of(e)):
+        return [f"(e) approved: {e.path} would give an ADR a status other than proposed"]
+    return []
+
+
+def check_handoff(e: Entry) -> list[str]:
+    sides = sides_of(e)
     failed = []
     if any(fm.get("from") == "michou" for fm in sides):
         failed.append(f"(e) approved: {e.path} is from michou; adoption is his")
@@ -203,6 +220,30 @@ def verdict(failed: list[str]) -> str:
 
 def render(failed: list[str]) -> str:
     return "\n".join([verdict(failed), *failed])
+
+
+PUSHED = {True: "yes", False: "not yet", None: "unknown"}
+UNREAD = "with its sha unread"
+LANDING_ERRORS = ("commit_error", "push_error")
+
+
+def landing(landed: dict | None) -> str:
+    if landed is None:
+        return ""
+    return f" {landed['commit'] or UNREAD}, pushed {PUSHED[landed['pushed']]}"
+
+
+def committed_line(landed: dict) -> str:
+    return f"committed {landed['commit'] or UNREAD}; pushed: {PUSHED[landed['pushed']]}"
+
+
+def landing_errors(landed: dict | None) -> dict:
+    return {k: landed[k] for k in LANDING_ERRORS if landed and k in landed}
+
+
+def short_summary(mode: str, sha: str | None) -> str:
+    landed = f"; landed {sha}" if sha else ""
+    return f"kgme commit {mode}: the full outcome was refused{landed}"
 
 
 def payload(
