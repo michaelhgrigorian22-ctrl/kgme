@@ -9,7 +9,7 @@ check:
 	uv run kgme lint
 	uv run python -P -m kgme.mods
 	uv run pytest -q tests -m "not agents" --ignore-glob="tests/test_design_*.py"
-	@if [ -s logs/scratch/hook-errors.jsonl ]; then echo "make check: logs/scratch/hook-errors.jsonl is not empty; a post-tool hook failed to log (HANDOFF-0028)"; exit 1; fi
+	uv run kgme hook-errors $(if $(HOOK_ERRORS_SINCE),--since $(HOOK_ERRORS_SINCE))
 
 canary-agents:
 	uv run pytest -q tests/policy -m agents

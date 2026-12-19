@@ -15,13 +15,14 @@ CLASSES = ("blocking", "transient", "cosmetic", "advisory")
 FENCE_EPILOG = "also: kgme fence status|install|upgrade-wrapper (HANDOFF-0079)"
 COMMIT_EPILOG = "kgme commit --check|-m MESSAGE PATH... (HANDOFF-0102)"
 STATUS_EPILOG = "kgme status [--write] [--base DIR] (HANDOFF-0121)"
+HOOK_ERRORS_EPILOG = "kgme hook-errors [--since INSTANT] [--base DIR] (HANDOFF-0126)"
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Declare every subcommand so `kgme --help` is the map of Phase 1."""
     parser = argparse.ArgumentParser(
         prog="kgme", description="Kuang Grade Mark Eleven.",
-        epilog=f"{FENCE_EPILOG}; {COMMIT_EPILOG}; {STATUS_EPILOG}",
+        epilog=f"{FENCE_EPILOG}; {COMMIT_EPILOG}; {STATUS_EPILOG}; {HOOK_ERRORS_EPILOG}",
     )  # fmt: skip
     subcommands = parser.add_subparsers(dest="command", required=True)
     brief_parser = subcommands.add_parser(
@@ -254,6 +255,16 @@ def build_status_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--base", help="the checkout to read (default: this one)")
     parser.add_argument("--write", action="store_true", help="replace docs/STATUS.md's body")
+    return parser
+
+
+def build_hook_errors_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kgme hook-errors",
+        description="Fail on the hook error lines in scratch, from an instant on when given one.",
+    )
+    parser.add_argument("--since", help="ISO 8601 with offset; older lines are reported only")
+    parser.add_argument("--base", help="the checkout to read (default: this one)")
     return parser
 
 
