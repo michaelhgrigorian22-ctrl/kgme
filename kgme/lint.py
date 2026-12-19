@@ -74,7 +74,7 @@ class Finding:
         return f"{self.path}: {self.rule} [{self.cls}] {' '.join(self.message.split())}"
 
 
-def _is_instant(value: object) -> bool:
+def is_instant(value: object) -> bool:
     """A string in the schema's instant shape that names a real moment with an offset."""
     if not isinstance(value, str) or not schema.DATETIME.match(value):
         return False
@@ -145,7 +145,7 @@ def lint_note(
         value = data[field]
         if value is None and (note_type, field) in NULLABLE_INSTANTS:
             continue
-        if not _is_instant(value):
+        if not is_instant(value):
             why = "null is not allowed here" if value is None else "ISO 8601 with an offset"
             add("datetime", "blocking", f"`{field}` is not an instant ({why})")
 
