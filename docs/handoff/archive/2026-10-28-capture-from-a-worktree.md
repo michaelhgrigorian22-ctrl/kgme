@@ -5,7 +5,8 @@ created: 2026-10-28T00:55:00-07:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: abandoned
+reason: "retired on 2026-12-18 with the move to the finance buildout"
 depends_on: [HANDOFF-0047, HANDOFF-0050]
 plan_ref: PLAN-PHASE-1 step 10d
 ---

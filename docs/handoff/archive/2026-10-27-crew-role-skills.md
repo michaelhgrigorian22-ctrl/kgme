@@ -4,7 +4,8 @@ type: handoff
 created: 2026-10-27T23:40:00-07:00
 from: claude-code
 to: michou
-status: proposed
+status: abandoned
+reason: "retired on 2026-12-18 with the move to the finance buildout"
 tier: 2
 depends_on: [HANDOFF-0048]
 ---

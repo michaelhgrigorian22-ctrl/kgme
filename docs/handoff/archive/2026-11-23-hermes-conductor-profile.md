@@ -5,7 +5,8 @@ created: 2026-11-23T13:45:00-08:00
 from: cowork
 to: claude-code
 tier: 2
-status: proposed
+status: abandoned
+reason: "retired on 2026-12-18 with the move to the finance buildout"
 depends_on: [HANDOFF-0073]
 ---
 

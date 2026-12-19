@@ -4,7 +4,8 @@ type: handoff
 created: 2026-10-28T01:20:00-07:00
 from: michou
 to: michou
-status: open
+status: abandoned
+reason: "retired on 2026-12-18 with the move to the finance buildout"
 tier: 2
 depends_on: [HANDOFF-0048]
 audit_ref: "AUDIT-0157 F2, ruled advisory by the arbiter pair (claude-opus-5-5, claude-fable-5-1), both asking for this follow-up"

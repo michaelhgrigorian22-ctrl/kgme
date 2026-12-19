@@ -5,7 +5,8 @@ created: 2026-09-14T22:25:00-07:00
 from: claude-code
 to: claude-code
 tier: 2
-status: proposed
+status: abandoned
+reason: "retired on 2026-12-18 with the move to the finance buildout"
 depends_on: HANDOFF-0032
 plan_ref: PLAN-PHASE-1 step 13
 ---

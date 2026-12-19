@@ -4,7 +4,8 @@ type: handoff
 created: 2026-09-09T20:24:00-07:00
 from: claude-code
 to: claude-code
-status: proposed
+status: abandoned
+reason: "retired on 2026-12-18 with the move to the finance buildout"
 tier: 2
 depends_on: HANDOFF-0001
 audit_ref: "Paths with spaces under `~/Projects/Finance`, `~/Projects/Personal`, `~/Projects/School`."
