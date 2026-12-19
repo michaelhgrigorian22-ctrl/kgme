@@ -26,6 +26,10 @@ from pathlib import Path
 from kgme import events, ledger, loop_outputs, paths
 from kgme.hooks import common, guard
 
+PROJECT_FLAG = "--project"
+FALLBACK_FLAG = "--fallback-stderr"
+PACKAGE = "kgme"
+
 
 def main(argv: list[str]) -> int:
     """Read, decide, record, exit. Returns the exit code; `sys.exit` happens only at the edge."""
@@ -39,7 +43,8 @@ def main(argv: list[str]) -> int:
         tool_input = payload.get("tool_input") or {}
         # this checkout, or the cheap lane's export (HANDOFF-0053); a relative blocklist entry
         # holds in both
-        root = common.read_guard_root(settings)
+        root = _read_judged_root(argv, settings)
+        failed = _read_fallback(argv, root)
         cwd = Path(payload.get("cwd") or root)
         bases = dict.fromkeys((paths.root(), root))
         blocklist = [
@@ -78,6 +83,8 @@ def main(argv: list[str]) -> int:
                     **fences,
                 )
         parent = common.read_session_parent(session_id, places.streams)
+        if failed is not None:
+            _append_fallback_note(failed, root, tool_name, session_id, parent, places.streams)
         # A refused call's intent carries the blocking class so the writer routes it to the
         # ledger beside its refusal (ADR-019 §2); an allowed call's intent carries none.
         intent_id = _append_intent(
@@ -171,6 +178,60 @@ def _append_intent(
             raise
         summary = common.withheld_call(tool_name, candidates)
         return ledger.append(events.make_event(summary=summary, **fields), dirs)
+
+
+def _flag_value(argv: list[str], flag: str) -> str | None:
+    if flag not in argv:
+        return None
+    at = argv.index(flag) + 1
+    if at >= len(argv):
+        raise ValueError(f"{flag} takes a value")
+    return argv[at]
+
+
+def _read_judged_root(argv: list[str], settings: dict) -> Path:
+    named = common.read_guard_root(settings)
+    project = _flag_value(argv, PROJECT_FLAG)
+    if project is None or named != paths.root():
+        return named
+    root = Path(project).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError(f"{PROJECT_FLAG} names {root}, not a folder")
+    return root
+
+
+def _read_fallback(argv: list[str], root: Path) -> str | None:
+    text = _flag_value(argv, FALLBACK_FLAG)
+    if text is None:
+        return None
+    failed = guard.import_failure(text, root / PACKAGE)
+    if failed is None:
+        print(text, file=sys.stderr)
+        raise RuntimeError(
+            "the workspace's guard stopped before deciding, and not on an import of its package"
+        )
+    return failed
+
+
+def _append_fallback_note(
+    failed: str, root: Path, tool_name: str, session_id: str, parent: str | None, dirs: ledger.Dirs
+) -> None:
+    summary = (
+        f"guard fallback: {failed} did not import in {root}; "
+        f"the guard of {paths.root()} judged this call"
+    )
+    ledger.append(
+        events.make_event(
+            source="claude-code",
+            actor="claude-code.hook",
+            kind="note",
+            run_id=session_id,
+            job=f"tool:{tool_name}",
+            parent=parent,
+            summary=events.clip(summary),
+        ),
+        dirs,
+    )
 
 
 def _record_failure(argv: list[str], error: Exception, session_id: str) -> None:
