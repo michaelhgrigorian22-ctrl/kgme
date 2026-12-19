@@ -7,7 +7,7 @@ from kgme import frontmatter, land, ledger, paths, status
 from kgme.sync_git import run_git
 
 
-def say(words: str) -> None:
+def write_stderr(words: str) -> None:
     print(f"kgme status: {' '.join(words.split())}", file=sys.stderr)
 
 
@@ -17,7 +17,7 @@ def read_open_handoffs(folder: Path) -> list[status.Handoff]:
         try:
             data, _ = frontmatter.parse_frontmatter(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError) as error:
-            say(f"skipped {path.name}, it cannot be read: {error}")
+            write_stderr(f"skipped {path.name}, it cannot be read: {error}")
             continue
         if data.get("status") == "open" and isinstance(data.get("id"), str):
             found.append(status.Handoff(data["id"]))
@@ -28,11 +28,11 @@ def read_git(base: Path, args: list[str]) -> str | None:
     try:
         done = run_git(args, base, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
-        say(f"git {args[0]} failed: {error}")
+        write_stderr(f"git {args[0]} failed: {error}")
         return None
     if done.returncode != 0:
         said = (done.stderr or done.stdout or "").strip() or f"exit {done.returncode}"
-        say(f"git {args[0]} failed: {said}")
+        write_stderr(f"git {args[0]} failed: {said}")
         return None
     return done.stdout
 

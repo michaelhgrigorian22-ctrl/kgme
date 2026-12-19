@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from kgme import cli, config, lint, vault
-from kgme.caps import CAPS_DEFAULT, Caps, check_caps, read_caps
+from kgme.caps import CAPS_DEFAULT, Caps, check_caps, counted_length, read_caps
 
 SINCE = date(2026, 12, 1)
 AFTER = (SINCE + timedelta(days=10)).isoformat() + "T09:00:00-08:00"
@@ -18,7 +18,7 @@ def adr(created: str | None, length: int) -> str:
     if created is not None:
         head += f"created: {created}\n"
     head += "---\n"
-    return head + "x" * (length - len(head) - 1) + "\n"
+    return head + "x" * (length - 1) + "\n"
 
 
 def cap_findings(files: list[tuple[str, str]], caps: Caps) -> list[tuple[str, str]]:
@@ -37,7 +37,7 @@ def test_one_over_the_cap_after_since_blocks_before_is_advisory_at_is_clean() ->
     caps = read_caps({"caps": {"since": SINCE}})
     limit = caps.limits["adr"]
     rel = "docs/adr/ADR-099-x.md"
-    assert len(adr(AFTER, limit + 1)) == limit + 1
+    assert counted_length(adr(AFTER, limit + 1)) == limit + 1
     assert cap_findings([(rel, adr(AFTER, limit + 1))], caps) == [(rel, "blocking")]
     assert cap_findings([(rel, adr(BEFORE, limit + 1))], caps) == [(rel, "advisory")]
     assert cap_findings([(rel, adr(AFTER, limit))], caps) == []
@@ -207,8 +207,8 @@ def test_the_cli_blocks_an_adr_and_an_uncommitted_skill(
     base = write_tree(tmp_path, SINCE.isoformat())
     caps = read_caps(config.read_config(base / "kgme.toml"))
     fields = "status: accepted\ntier: 2\nsource: stated\nauthor: human\nsupersedes: []\n"
-    text = adr(AFTER, caps.limits["adr"] + 1 - len(fields)).replace("---\nx", fields + "---\nx")
-    assert len(text) == caps.limits["adr"] + 1
+    text = adr(AFTER, caps.limits["adr"] + 1).replace("---\nx", fields + "---\nx")
+    assert counted_length(text) == caps.limits["adr"] + 1
     (base / "docs" / "adr" / "ADR-099-x.md").write_text(text)
     (base / "skills" / "a" / "SKILL.md").write_text("s" * (caps.limits["skill"] + 1))
     code, out = run_cli(base, monkeypatch, capsys)
@@ -275,3 +275,69 @@ def test_a_failed_dating_call_in_a_checkout_exits_2_with_gits_message(
     code = cli.main(["lint", "--base", str(base), "--all"])
     assert code == 2
     assert said in capsys.readouterr().err
+
+
+def handoff_text(body: int) -> str:
+    head = (
+        "---\nid: HANDOFF-0999\ntype: handoff\ncreated: " + AFTER + "\nfrom: michou\n"
+        "to: claude-code\ntier: 2\nstatus: done\ndepends_on: []\n"
+        "completed: " + AFTER + "\nreport: docs/audit/2026-12-14-x.md\n---\n"
+    )
+    return head + "x" * (body - 1) + "\n"
+
+
+@pytest.mark.blocking
+def test_a_handoff_cap_counts_the_body_and_a_file_without_frontmatter_counts_whole(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    base = write_tree(tmp_path, SINCE.isoformat())
+    (base / "docs" / "handoff").mkdir()
+    limit = read_caps(config.read_config(base / "kgme.toml")).limits["handoff"]
+    target = base / "docs" / "handoff" / "2026-12-11-x.md"
+    target.write_text(handoff_text(limit))
+    assert len(target.read_text()) > limit
+    _, out = run_cli(base, monkeypatch, capsys)
+    assert not [line for line in out if ": cap [" in line]
+    target.write_text(handoff_text(limit + 1))
+    _, out = run_cli(base, monkeypatch, capsys)
+    caps = [line for line in out if ": cap [" in line]
+    assert caps == [
+        f"docs/handoff/2026-12-11-x.md: cap [blocking] {limit + 1} characters, "
+        f"over the handoff cap of {limit}"
+    ]
+    target.write_text("x" * limit + "\n")
+    _, out = run_cli(base, monkeypatch, capsys)
+    assert [line for line in out if ": cap [" in line] == [
+        f"docs/handoff/2026-12-11-x.md: cap [advisory] {limit + 1} characters, "
+        f"over the handoff cap of {limit}"
+    ]
+
+
+@pytest.mark.blocking
+def test_a_half_similar_skill_added_as_another_is_deleted_keeps_its_own_date(
+    tmp_path: Path,
+) -> None:
+    lines = [f"line {n:02d} " + "s" * 60 for n in range(20)]
+    (tmp_path / "skills" / "old").mkdir(parents=True)
+    (tmp_path / "skills" / "old" / "SKILL.md").write_text("\n".join(lines) + "\n")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "skills/old/SKILL.md")
+    git(tmp_path, "commit", "-q", "-m", "old", when=BEFORE)
+    half = lines[:12] + [f"other {n:02d} " + "t" * 60 for n in range(8)]
+    (tmp_path / "skills" / "other").mkdir()
+    (tmp_path / "skills" / "other" / "SKILL.md").write_text("\n".join(half) + "\n")
+    git(tmp_path, "rm", "-q", "skills/old/SKILL.md")
+    git(tmp_path, "add", "skills/other/SKILL.md")
+    git(tmp_path, "commit", "-q", "-m", "swap", when=AFTER)
+    created = vault.read_skill_created(tmp_path)
+    assert created["skills/other/SKILL.md"] == datetime.fromisoformat(AFTER)
+    assert vault.RENAME_SIMILARITY == 90
+    (tmp_path / "skills" / "kept").mkdir()
+    git(tmp_path, "mv", "skills/other/SKILL.md", "skills/kept/SKILL.md")
+    near = half[:19] + ["moved " + "u" * 60]
+    (tmp_path / "skills" / "kept" / "SKILL.md").write_text("\n".join(near) + "\n")
+    git(tmp_path, "add", "skills/kept/SKILL.md")
+    later = (SINCE + timedelta(days=12)).isoformat() + "T09:00:00-08:00"
+    git(tmp_path, "commit", "-q", "-m", "near move", when=later)
+    created = vault.read_skill_created(tmp_path)
+    assert created["skills/kept/SKILL.md"] == datetime.fromisoformat(AFTER)
