@@ -368,3 +368,28 @@ def test_the_help_lists_status_and_commit(capsys) -> None:
         cli.main(["--help"])
     out = " ".join(capsys.readouterr().out.split())
     assert "kgme status" in out and "kgme commit" in out
+
+
+@pytest.mark.blocking
+def test_a_halt_row_for_an_integration_unit_keeps_its_whole_command(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    base = write_tree(tmp_path)
+    (base / "docs" / "handoff" / "2026-12-12-h0130.md").write_text(handoff(130, "open"))
+    job = "review:HANDOFF-0130:integration"
+    reason = "cycle 3: F1 has stood blocking for three cycles now"
+    assert len(reason) > status.WHY_CHARS
+    clock = Clock()
+    outcome = f"{job} cycle 3 BLOCK blocking=F1 audit=AUDIT-0130"
+    said = f"{job} HALT after {reason}"
+    first = clock.event("outcome", job, "cycle:3", outcome, status="ok", class_="blocking")
+    second = clock.event("note", job, "halt:HANDOFF-0130:3", said, class_="blocking")
+    for event in (first, second):
+        ledger.append(event, dirs_of(base))
+    _, out = run_cli(base, monkeypatch, capsys)
+    waits = out.split("## Waits on Michou\n", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in waits.splitlines() if "HANDOFF-0130:integration" in line]
+    command = 'kgme review override --handoff HANDOFF-0130:integration --reason "<why>"'
+    assert len(rows) == 1 and rows[0].endswith(f"`{command}`")
+    assert len(rows[0]) <= status.WAIT_CHARS
+    assert rows[0].startswith("- HANDOFF-0130:integration halted after cycle 3: F1")
