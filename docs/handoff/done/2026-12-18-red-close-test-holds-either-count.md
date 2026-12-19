@@ -5,7 +5,9 @@ created: 2026-12-18T23:22:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-18T23:38:26-08:00
+report: docs/audit/2026-12-18-red-close-test-holds-either-count.md
 depends_on: []
 ---
 
