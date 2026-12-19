@@ -120,10 +120,12 @@ def halt_lines(item: Handoff, history: list[dict]) -> list[str]:
             continue
         halts = [e for e in found if e["kind"] == "note" and (e["key"] or "").startswith("halt:")]
         said = HALT_AFTER.search(halts[-1]["summary"] or "") if halts else None
-        why = (said["why"] if said else "a halt")[:WHY_CHARS]
         unit = job.removeprefix("review:")
         command = f'kgme review override --handoff {unit} --reason "<why>"'
-        lines.append(f"- {unit} halted after {why}: `{command}`")
+        head, tail = f"- {unit} halted after ", f": `{command}`"
+        room = max(0, min(WHY_CHARS, WAIT_CHARS - len(head) - len(tail)))
+        why = cut(said["why"] if said else "a halt", room) if room else ""
+        lines.append(f"{head}{why}{tail}")
     return lines
 
 
