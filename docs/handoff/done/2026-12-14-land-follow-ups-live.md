@@ -5,7 +5,9 @@ created: 2026-12-14T20:36:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-15T01:05:41-08:00
+report: docs/audit/2026-12-14-land-follow-ups-live.md
 depends_on: [HANDOFF-0122]
 ---
 
