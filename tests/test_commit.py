@@ -1,104 +1,37 @@
-import json
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from kgme import cli, commit, config, ledger, paths
+from kgme import cli, commit_io, ledger, paths
+from tests.committools import (
+    ACCEPTED_ADR,
+    PROPOSAL,
+    SEED_PROPOSAL,
+    SETTINGS,
+    adr,
+    behind,
+    broken_note,
+    commit_events,
+    committed_then,
+    git,
+    make_repo,
+    merging,
+    payload_of,
+    planted_secret,
+    proposal,
+    run,
+    scratch_then,
+    snapshot,
+    write,
+    zero_width,
+)
 
 pytestmark = pytest.mark.blocking
-
-SETTINGS = config.read_config()
-GIT_ENV = {
-    "GIT_AUTHOR_NAME": "kgme-test",
-    "GIT_AUTHOR_EMAIL": "test@kgme.local",
-    "GIT_COMMITTER_NAME": "kgme-test",
-    "GIT_COMMITTER_EMAIL": "test@kgme.local",
-    "GIT_CONFIG_GLOBAL": "/dev/null",
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_TERMINAL_PROMPT": "0",
-}
-PROPOSAL = "docs/handoff/proposed/2026-12-13-scratch.md"
-SEED_PROPOSAL = "docs/handoff/proposed/2026-12-01-seed.md"
-ACCEPTED_ADR = "docs/adr/ADR-001-seed.md"
-PUSH_HOOK = "#!/bin/sh\ngit push --quiet\n"
-
-
-def git(repo: Path, *args: str, check: bool = True) -> str:
-    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=check)
-    return done.stdout.strip()
-
-
-def proposal(identifier: str, sender: str = "claude-code", body: str = "A scratch.") -> str:
-    return (
-        f"---\nid: {identifier}\ntype: handoff\ncreated: 2026-12-13T10:00:00-08:00\n"
-        f"from: {sender}\nto: claude-code\nstatus: proposed\ntier: 2\ndepends_on: []\n---\n\n"
-        f"# Proposal\n\n{body}\n"
-    )
-
-
-def adr(status: str, number: str = "001") -> str:
-    return (
-        f"---\nid: ADR-{number}\ntype: decision\nstatus: {status}\n"
-        "created: 2026-12-13T10:00:00-08:00\nauthor: claude-code\nsource: stated\ntier: 2\n"
-        f"supersedes: null\n---\n\n# ADR-{number}: seed\n"
-    )
-
-
-def write(repo: Path, rel: str, text: str) -> None:
-    target = repo / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
 
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for name, value in GIT_ENV.items():
-        monkeypatch.setenv(name, value)
-    bare = tmp_path / "origin.git"
-    checkout = tmp_path / "repo"
-    checkout.mkdir()
-    git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(bare))
-    for root in SETTINGS["lint"]["roots"]:
-        (checkout / root).mkdir(parents=True, exist_ok=True)
-    write(checkout, ACCEPTED_ADR, adr("accepted"))
-    write(checkout, SEED_PROPOSAL, proposal("HANDOFF-0899"))
-    git(checkout, "init", "--quiet", "--initial-branch=main")
-    git(checkout, "add", "--all")
-    git(checkout, "commit", "--quiet", "--message", "seed")
-    git(checkout, "remote", "add", "origin", str(bare))
-    git(checkout, "push", "--quiet", "--set-upstream", "origin", "main")
-    hooks = tmp_path / "hooks"
-    hooks.mkdir()
-    (hooks / "post-commit").write_text(PUSH_HOOK)
-    (hooks / "post-commit").chmod(0o755)
-    git(checkout, "config", "core.hooksPath", str(hooks))
-    return checkout
-
-
-def run(repo: Path, capsys: pytest.CaptureFixture, *argv: str) -> tuple[int, str]:
-    capsys.readouterr()
-    code = cli.main(["commit", "--base", str(repo), *argv])
-    captured = capsys.readouterr()
-    return code, captured.out + captured.err
-
-
-def snapshot(repo: Path) -> tuple[str, str, str]:
-    return (
-        git(repo, "rev-parse", "HEAD"),
-        git(repo, "diff", "--cached", "--name-status"),
-        git(repo, "diff", "--name-status"),
-    )
-
-
-def commit_events(repo: Path) -> list[dict]:
-    dirs = ledger.read_base_dirs(SETTINGS, repo)
-    return [e for e in ledger.read(dirs, stream="ledger") if e["job"] == "commit"]
-
-
-def payload_of(repo: Path, outcome: dict) -> dict:
-    text = (ledger.read_record_root(repo) / outcome["payload_ref"]).read_text(encoding="utf-8")
-    return json.loads(text)
+    return make_repo(tmp_path, monkeypatch)
 
 
 def test_a_proposal_commits_alone_while_another_file_is_staged(repo: Path, capsys) -> None:
@@ -128,52 +61,11 @@ def test_check_on_an_unchanged_allowed_path_passes_and_changes_nothing(repo, cap
     assert snapshot(repo) == before
 
 
-def behind(repo: Path) -> None:
-    other = repo.parent / "other"
-    git(repo.parent, "clone", "--quiet", str(repo.parent / "origin.git"), str(other))
-    write(other, "elsewhere.txt", "x\n")
-    git(other, "add", "--", "elsewhere.txt")
-    git(other, "commit", "--quiet", "--message", "test: elsewhere")
-    git(other, "push", "--quiet")
-    git(repo, "fetch", "--quiet")
-
-
-def merging(repo: Path) -> None:
-    git(repo, "checkout", "--quiet", "-b", "side")
-    write(repo, "conflict.txt", "side\n")
-    git(repo, "add", "--", "conflict.txt")
-    git(repo, "commit", "--quiet", "--message", "test: side")
-    git(repo, "checkout", "--quiet", "main")
-    write(repo, "conflict.txt", "main\n")
-    git(repo, "add", "--", "conflict.txt")
-    git(repo, "commit", "--quiet", "--message", "test: main")
-    git(repo, "merge", "--quiet", "side", check=False)
-
-
-def broken_note(repo: Path) -> None:
-    write(repo, PROPOSAL, proposal("HANDOFF-0900"))
-    root = str(SETTINGS["lint"]["roots"][0])
-    write(repo, f"{root}/kgme-commit-broken.md", "---\nid: [\n---\nbroken\n")
-
-
-def zero_width() -> str:
-    return proposal("HANDOFF-0900", body="hidden" + chr(0x200B) + "here")
-
-
-def planted_secret() -> str:
-    return proposal("HANDOFF-0900", body="key " + "AKIA" + "Q" * 16)
-
-
-def scratch_then(step):
-    def arrange(repo: Path) -> None:
-        write(repo, PROPOSAL, proposal("HANDOFF-0900"))
-        step(repo)
-
-    return arrange
-
-
 TOP = "docs/handoff/2026-12-13-top.md"
 ADOPTED = "docs/handoff/2026-12-01-seed.md"
+ADOPTABLE = "docs/adr/ADR-002-seed.md"
+SPLIT = "a\rdiff --git a/x b/x"
+HIDDEN = "hidden" + chr(0x200B)
 BLOCKS = {
     "code": (lambda r: write(r, "kgme/x.py", "x = 1\n"), ["kgme/x.py"], "(a)"),
     "ledger": (lambda r: write(r, "logs/ledger/2026-11.jsonl", "{}\n"),
@@ -195,6 +87,12 @@ BLOCKS = {
     "behind": (scratch_then(behind), [PROPOSAL], "(f)"),
     "merging": (scratch_then(merging), [PROPOSAL], "(f)"),
     "branch": (scratch_then(lambda r: git(r, "checkout", "-q", "-b", "x")), [PROPOSAL], "(f)"),
+    "superseded": (committed_then(ADOPTABLE, adr("superseded", "002"),
+                                  adr("superseded", "002") + "\nan edit\n"), [ADOPTABLE], "(e)"),
+    "unparsed": (committed_then(ADOPTABLE, "no frontmatter\n", adr("proposed", "002")),
+                 [ADOPTABLE], "(e)"),
+    "split": (committed_then(SEED_PROPOSAL, proposal("HANDOFF-0899", body=SPLIT),
+                             proposal("HANDOFF-0899", body=HIDDEN)), [SEED_PROPOSAL], "(d)"),
 }  # fmt: skip
 
 
@@ -278,30 +176,6 @@ def test_a_folder_that_is_not_a_checkout_cannot_run(tmp_path: Path) -> None:
     assert cli.main(["commit", "--base", str(tmp_path), "--check", "docs/STATUS.md"]) == 2
 
 
-def test_the_allowlist_is_the_conductors_paths_minus_the_top_of_handoff() -> None:
-    for allowed in ("docs/STATUS.md", "docs/adr/ADR-099-x.md", "docs/readers/x.md",
-                    "docs/handoff/proposed/x.md"):  # fmt: skip
-        assert commit.allowed(allowed), allowed
-    for refused in ("docs/handoff/x.md", "docs/handoff/done/x.md", "docs/adr", "docs/adr/",
-                    "/docs/adr/x.md", "docs/adr/../../kgme/x.py", "docs/STATUS.md/x",
-                    "logs/ledger/2026-11.jsonl", "memory/notes/x.md", "CLAUDE.md"):  # fmt: skip
-        assert not commit.allowed(refused), refused
-
-
-def test_the_scans_read_only_added_lines() -> None:
-    hidden = "hidden" + chr(0x200B)
-    diff = f"--- a/x\n+++ b/x\n@@ -1 +1 @@\n-{hidden}\n+clean\n"
-    assert commit.check_scans(diff) == []
-    assert commit.check_scans(diff.replace("+clean", "+" + hidden))[0].startswith("(d)")
-
-
-def test_the_scans_read_lines_beginning_with_plus_after_the_hunk_header() -> None:
-    hidden = "x" + chr(0x200B)
-    tracked = f"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+++ {hidden}\n"
-    assert commit.check_scans(tracked)[0].startswith("(d)")
-    assert commit.check_scans(commit.untracked_diff("x", f"++ {hidden}\n"))[0].startswith("(d)")
-
-
 @pytest.mark.parametrize(("rel", "identifier"), [(SEED_PROPOSAL, "HANDOFF-0899"),
                                                  (PROPOSAL, "HANDOFF-0900")])  # fmt: skip
 def test_a_hidden_character_on_a_plus_line_blocks_on_d(repo, capsys, rel, identifier) -> None:
@@ -311,30 +185,12 @@ def test_a_hidden_character_on_a_plus_line_blocks_on_d(repo, capsys, rel, identi
     assert any(line.startswith("(d)") for line in out.splitlines()), out
 
 
-def test_the_scans_split_lines_on_newline_only() -> None:
-    hidden = "x" + chr(0x200B)
-    diff = f"diff --git a/x b/x\n@@ -1 +1 @@\n+a{chr(0x2028)}{hidden}\n"
-    assert commit.check_scans(diff)[0].startswith("(d)")
-    assert commit.line_breaks("a\r\nb\n") == ()
-    assert commit.line_breaks(f"a\rb{chr(0x2028)}") == ("U+000D", "U+2028")
-
-
 @pytest.mark.parametrize("brk", ["\r", chr(0x2028), chr(0x85)])
 def test_a_hidden_character_after_a_line_boundary_blocks_on_d(repo, capsys, brk) -> None:
     write(repo, SEED_PROPOSAL, proposal("HANDOFF-0899", body=f"a{brk}hidden" + chr(0x200B)))
     code, out = run(repo, capsys, "--check", SEED_PROPOSAL)
     assert code == 1, out
     assert any(line.startswith("(d)") for line in out.splitlines()), out
-
-
-def test_a_path_spelled_unlike_its_name_in_the_repository_blocks_on_b() -> None:
-    tracked = {"docs/adr/ADR-001.md"}
-    assert commit.respelled("docs/adr/adr-001.md", tracked) == "docs/adr/ADR-001.md"
-    assert commit.respelled("docs/adr/ADR-001.md", tracked) is None
-    assert commit.respelled("docs/adr/new.md", tracked) is None
-    entry = commit.Entry("docs/adr/adr-001.md", False, True, False, True, {}, {}, None,
-                         "docs/adr/ADR-001.md")  # fmt: skip
-    assert commit.check_pathspec((entry,), False)[0].startswith("(b)")
 
 
 def test_an_accepted_adr_named_in_another_case_blocks(repo, capsys) -> None:
@@ -362,3 +218,58 @@ def test_the_payloads_go_under_scratch(repo, capsys) -> None:
     record_root = ledger.read_record_root(repo)
     target = (record_root / outcome["payload_ref"]).resolve()
     assert target.is_relative_to(paths.payloads_dir(SETTINGS, record_root).resolve())
+
+
+def test_a_proposed_adr_still_commits(repo, capsys) -> None:
+    write(repo, ADOPTABLE, adr("proposed", "002"))
+    code, out = run(repo, capsys, "-m", "adr: propose a seed", ADOPTABLE)
+    assert (code, out.splitlines()[0]) == (0, "PASS"), out
+    assert git(repo, "show", "--name-only", "--format=", "HEAD") == ADOPTABLE
+
+
+def raise_after_the_commit(*_args, **_kwargs):
+    raise OSError("the push wait broke")
+
+
+def test_a_failed_push_wait_after_the_commit_is_ok_with_the_sha(repo, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(commit_io, "read_pushed", raise_after_the_commit)
+    write(repo, PROPOSAL, proposal("HANDOFF-0900"))
+    code, out = run(repo, capsys, "-m", "handoff: propose a scratch", PROPOSAL)
+    assert code == 0, out
+    _, outcome = commit_events(repo)
+    assert outcome["status"] == "ok"
+    record = payload_of(repo, outcome)
+    assert record["commit"] == git(repo, "rev-parse", "--short", "HEAD")
+    assert record["pushed"] is None and "the push wait broke" in record["push_error"]
+
+
+def refusing(times: int):
+    real, calls = ledger.append, []
+
+    def append(event: dict, dirs=None) -> str:
+        if event["kind"] == "outcome" and len(calls) < times:
+            calls.append(event)
+            raise ValueError("summary is too long after redaction")
+        return real(event, dirs)
+
+    return append
+
+
+def test_a_refused_outcome_falls_back_to_one_naming_the_sha(repo, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(ledger, "append", refusing(1))
+    write(repo, PROPOSAL, proposal("HANDOFF-0900"))
+    code, out = run(repo, capsys, "-m", "handoff: propose a scratch", PROPOSAL)
+    assert code == 0, out
+    found = commit_events(repo)
+    assert [e["kind"] for e in found] == ["intent", "outcome"]
+    sha = git(repo, "rev-parse", "--short", "HEAD")
+    assert sha in found[1]["summary"] and found[1]["payload_ref"] is None
+
+
+def test_a_refused_fallback_puts_the_sha_on_stderr_and_exits_2(repo, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(ledger, "append", refusing(2))
+    write(repo, PROPOSAL, proposal("HANDOFF-0900"))
+    code, out = run(repo, capsys, "-m", "handoff: propose a scratch", PROPOSAL)
+    assert code == 2, out
+    assert git(repo, "rev-parse", "--short", "HEAD") in out
+    assert [e["kind"] for e in commit_events(repo)] == ["intent"]
