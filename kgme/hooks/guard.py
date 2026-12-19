@@ -36,6 +36,8 @@ RUNNERS = ("python", "python3", "sh", "bash", "zsh", "source", ".", "run", "exec
 FRAGMENT_SPLIT = re.compile(r"[\s;|&()<>`'\"{}\[\],=:]+")
 SEGMENT_SPLIT = re.compile(r"(?:\|\||&&|[;|\n])")
 REDIRECTION_PREFIX = re.compile(r"^[0-9]*[<>&|]+")
+TRACE_FRAME = re.compile(r'^\s*File "(?P<path>[^"]+)", line \d+', re.M)
+TRACEBACK = "Traceback (most recent call last):"
 
 
 @dataclass(frozen=True)
@@ -130,6 +132,16 @@ def _under(path: Path, root: Path) -> bool:
 def is_under_any(path: Path, roots: list[Path]) -> bool:
     """True if `path` is one of `roots` or lies under one."""
     return any(_under(path, root) for root in roots)
+
+
+def import_failure(stderr: str, package: Path) -> str | None:
+    frames = [Path(match["path"]) for match in TRACE_FRAME.finditer(stderr)]
+    inside = [frame for frame in frames if frame.suffix == ".py" and _under(frame, package)]
+    if TRACEBACK not in stderr or not inside:
+        return None
+    parts = inside[-1].relative_to(package).with_suffix("").parts
+    module = ".".join((package.name, *parts)).removesuffix(".__init__")
+    return f"{module} ({stderr.strip().splitlines()[-1].strip()})"
 
 
 def _name_matches(part: str, pattern: str) -> bool:
