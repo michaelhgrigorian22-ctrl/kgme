@@ -2,7 +2,6 @@ import fcntl
 import os
 import subprocess
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -643,18 +642,17 @@ def test_a_close_that_turns_lint_red_keeps_the_merge_and_the_handoff_open(
     fx: Fixture, capsys
 ) -> None:
     build(fx, "kgme/tool.py", "VALUE = 1\n")
-    fx.settings["caps"] = {"handoff": len(TOY) + 10, "since": date(2026, 1, 1)}
-    edited = TOY.replace("# A toy", "# A toy!")
+    edited = TOY.replace("tier: 2", "tier: 4")
     write(fx.main, HANDOFF_REL, edited)
     code, out = land_now(fx, capsys)
     assert code == 1, out
-    assert "lint" in out and "over the handoff cap" in out
+    assert "lint" in out and "tier must be the integer 2 or 3" in out
     assert "VALUE = 1" in git(fx.main, "show", "HEAD:kgme/tool.py")
     assert (fx.main / HANDOFF_REL).read_text() == edited
     assert git(fx.main, "ls-files", HANDOFF_REL) == HANDOFF_REL
     assert not (fx.main / "docs" / "handoff" / "done" / Path(HANDOFF_REL).name).exists()
     assert subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=fx.main).returncode == 0
-    del fx.settings["caps"]
+    write(fx.main, HANDOFF_REL, TOY)
     again, said = land_now(fx, capsys)
     assert again == 0, said
     done = f"docs/handoff/done/{Path(HANDOFF_REL).name}"
