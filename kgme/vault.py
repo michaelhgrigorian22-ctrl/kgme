@@ -20,10 +20,11 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from kgme import coherence, config
+from kgme import caps, coherence, config
 from kgme.frontmatter import parse_frontmatter
 
 DESIGN_REFS = ("design", "origin/design")
+RENAME_SIMILARITY = 90
 LIVE_SINGLE = ("CLAUDE.md", "README.md", "docs/README.md", "docs/STATUS.md")
 LIVE_FOLDERS = ("docs/readers", "docs/plans")
 
@@ -118,7 +119,8 @@ def read_skills(base: Path, index: bool = True) -> list[tuple[str, str]]:
 
 
 def read_skill_log(base: Path) -> subprocess.CompletedProcess:
-    command = ["git", "-c", "core.quotepath=off", "log", "--reverse", "-M", "--diff-filter=AR"]
+    command = ["git", "-c", "core.quotepath=off", "log", "--reverse", f"-M{RENAME_SIMILARITY}%"]
+    command += ["--diff-filter=AR"]
     command += ["--format=%x00%cI", "--name-status", "--", "skills"]
     return subprocess.run(command, cwd=base, capture_output=True, check=False)
 
@@ -129,13 +131,11 @@ def read_committed(base: Path) -> bool:
 
 
 def read_skill_created(base: Path) -> dict[str, datetime]:
-    from kgme.caps import skill_dates
-
     if not base.is_dir():
         return {}
     done = read_skill_log(base)
     if done.returncode == 0:
-        return skill_dates(done.stdout.decode("utf-8", "surrogateescape"))
+        return caps.skill_dates(done.stdout.decode("utf-8", "surrogateescape"))
     if read_committed(base):
         raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
     return {}
