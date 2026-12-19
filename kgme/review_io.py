@@ -9,6 +9,7 @@ Side effects: `read_*` open files or run read-only commands; `write_*` create or
 """
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -16,12 +17,63 @@ import string
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from kgme import config, events, ledger, paths, review_parse
 
 AUDIT_ID = re.compile(r"^id:\s*AUDIT-(\d{4})", re.MULTILINE)
 REVIEWER_TIMEOUT_SECONDS = 600
+HOOK_ERRORS = "hook-errors.jsonl"
+HOOK_ERRORS_SINCE = "HOOK_ERRORS_SINCE"
+
+
+def hook_errors_path(settings: dict, base: Path) -> Path:
+    return paths.scratch_dir(settings, base) / HOOK_ERRORS
+
+
+def split_hook_errors(lines: list[str], since: datetime | None) -> tuple[list[str], list[str]]:
+    older: list[str] = []
+    failing: list[str] = []
+    for line in lines:
+        stamp = _line_instant(line)
+        if since is not None and stamp is not None and stamp < since:
+            older.append(line)
+        else:
+            failing.append(line)
+    return older, failing
+
+
+def _line_instant(line: str) -> datetime | None:
+    try:
+        stamp = datetime.fromisoformat(json.loads(line)["ts"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    return stamp if stamp.tzinfo is not None else None
+
+
+def read_hook_error_lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+
+
+def run_hook_errors(path: Path, since: datetime | None) -> int:
+    older, failing = split_hook_errors(read_hook_error_lines(path), since)
+    if older and since is not None:
+        print(
+            f"kgme hook-errors: {len(older)} line(s) in {path} older than "
+            f"{since.isoformat()}, reported, not failing"
+        )
+    if not failing:
+        return 0
+    after = "" if since is None else f" from {since.isoformat()} on"
+    print(
+        f"make check: {path} holds {len(failing)} hook error line(s){after}; "
+        "a post-tool hook failed to log (HANDOFF-0028)"
+    )
+    return 1
 
 
 @dataclass(frozen=True)
@@ -122,10 +174,11 @@ def gate_env(environ: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in environ.items() if not k.startswith(GATE_STRIPS)}
 
 
-def run_make_check(root: Path) -> tuple[int, str, str]:
+def run_make_check(root: Path, since: str | None = None) -> tuple[int, str, str]:
     before = run_tree_snapshot(root)
+    argv = ["make", "check", *([f"{HOOK_ERRORS_SINCE}={since}"] if since else [])]
     done = subprocess.run(
-        ["make", "check"], capture_output=True, text=True, cwd=root, env=gate_env(dict(os.environ))
+        argv, capture_output=True, text=True, cwd=root, env=gate_env(dict(os.environ))
     )
     after = run_tree_snapshot(root) if before else ""
     tree = before if before and before == after else ""
