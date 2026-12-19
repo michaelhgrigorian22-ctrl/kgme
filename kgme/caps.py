@@ -2,8 +2,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import PurePosixPath
 
-from kgme.frontmatter import parse_frontmatter
-from kgme.lint import Finding, _is_instant
+from kgme.frontmatter import parse_frontmatter, split_frontmatter
+from kgme.lint import Finding, is_instant
 
 CAPS_DEFAULT = {"adr": 3000, "handoff": 4000, "skill": 4000, "reader": 6000}
 
@@ -71,7 +71,7 @@ def _created_field(text: str) -> datetime | None:
     except ValueError:
         return None
     created = data.get("created")
-    if not _is_instant(created):
+    if not is_instant(created):
         return None
     return datetime.fromisoformat(str(created))
 
@@ -84,6 +84,11 @@ def _created_after(instant: datetime | None, since: date | datetime | None) -> b
     return instant.date() >= since
 
 
+def counted_length(text: str) -> int:
+    parts = split_frontmatter(text)
+    return len(text) if parts is None else len(parts[1])
+
+
 def check_caps(
     files: list[tuple[str, str]],
     caps: Caps,
@@ -93,14 +98,15 @@ def check_caps(
     found: list[Finding] = []
     for rel_path, text in files:
         kind = cap_kind(rel_path)
-        if kind is None or len(text) <= caps.limits[kind]:
+        counted = counted_length(text)
+        if kind is None or counted <= caps.limits[kind]:
             continue
         if kind == "skill" and created is not None:
             instant = created.get(rel_path, now)
         else:
             instant = _created_field(text)
         cls = "blocking" if _created_after(instant, caps.since) else "advisory"
-        message = f"{len(text)} characters, over the {kind} cap of {caps.limits[kind]}"
+        message = f"{counted} characters, over the {kind} cap of {caps.limits[kind]}"
         found.append(Finding(rel_path, "cap", cls, message))
     return found
 
