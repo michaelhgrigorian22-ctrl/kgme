@@ -1,24 +1,34 @@
+import ast
 import hashlib
+import itertools
+import json
 import re
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from kgme import lint, review
 from kgme.caps import check_caps, read_caps
 from kgme.frontmatter import parse_frontmatter
+from kgme.review import same_model
 
 TRUNK = "main"
+ACTOR = "kgme.land"
 HELD_INDEX = re.compile(r"index\.lock'?: File exists")
 PROTECTED_FILES = (
     "kgme.toml", "CLAUDE.md", "AGENTS.md", "docs/charter.md", "kgme/approve.py", "kgme/land.py",
-    "kgme/land_io.py", "kgme/policy.py", "kgme/loop_outputs.py", "kgme/session.py",
-    "kgme/session_logic.py", "kgme/handoff_open.py",
+    "kgme/land_io.py", "kgme/land_undo.py", "kgme/yes.py", "kgme/yes_io.py", "kgme/policy.py",
+    "kgme/loop_outputs.py", "kgme/session.py", "kgme/session_logic.py", "kgme/handoff_open.py",
+    "kgme/review.py",
 )  # fmt: skip
 PROTECTED_PREFIXES = (
-    "control/", "docs/adr/", "kgme/hooks/", "kgme/hermes_fence", "kgme/hermes_plugin/",
-    ".claude/", ".codex/",
+    "control/", "kgme/hooks/", "kgme/hermes_fence", "kgme/hermes_plugin/", ".claude/", ".codex/",
 )  # fmt: skip
-REVIEWER = re.compile(r"\breviewer=(?P<model>\S+)")
+HELD_WORDS = ("tier1", "budget")
+MERGED = re.compile(r"^proven=(?P<head>[0-9a-f]{12}) merged ")
+UNDONE = re.compile(r"^undone=(?P<head>[0-9a-f]{12}) ")
+REVIEWER = review.REVIEWER_TOKEN
 INDEX_LINE = re.compile(
     r"^index (?P<a>[0-9a-f]{40})\.\.(?P<b>[0-9a-f]{40})(?P<rest>[^\n]*)$", re.MULTILINE
 )
@@ -39,6 +49,7 @@ class Pass:
     builder: str
     audit: str
     reason: str
+    at: str = ""
 
 
 def started_models(events: list[dict]) -> dict[str, list[str]]:
@@ -143,11 +154,6 @@ def green_before(history: list[dict], intent_id: str) -> bool:
     )
 
 
-def same_model(reviewer: str, builder: str) -> bool:
-    a, b = reviewer.casefold(), builder.casefold()
-    return a in b or b in a
-
-
 def pass_reason(
     intent: dict | None, reviewer: str, built: tuple[str, ...], green: bool, unit: str
 ) -> str:
@@ -181,7 +187,7 @@ def passes(events: list[dict], builders: dict[str, tuple[str, ...]]) -> list[Pas
             reason = pass_reason(intent, reviewer, built, green, unit)
             found.append(
                 Pass(unit, sha["sha"][:SHA_CHARS] if sha else "", reviewer, ",".join(built),
-                     audit["audit"] if audit else "", reason)
+                     audit["audit"] if audit else "", reason, event["id"])
             )  # fmt: skip
     return found
 
@@ -213,6 +219,204 @@ def uncovered(near: list[Pass], start: str, head: str) -> str:
     return f"no PASS on record covers the diff from {start[:12]} to {head[:12]}"
 
 
+def full_covers(
+    count: int, hashes_of: Callable[[int, int], tuple[str, ...]], found: list[Pass]
+) -> dict[str, list[Pass]]:
+    covers = {}
+    for reviewer in dict.fromkeys(p.reviewer for p in found if not p.reason):
+        mine, _, _ = cover(count, hashes_of, [p for p in found if p.reviewer == reviewer])
+        if mine is not None:
+            covers[reviewer] = mine
+    return covers
+
+
+def two_covers(covers: dict[str, list[Pass]]) -> dict[str, list[Pass]]:
+    for one, other in itertools.combinations(covers, 2):
+        if not same_model(one, other):
+            return {one: covers[one], other: covers[other]}
+    return {}
+
+
+def missing_cover(covers: dict[str, list[Pass]]) -> str:
+    has = f"{next(iter(covers))} passed it whole" if covers else "no one model passed it whole"
+    return f"{has}, and safety code needs two models that are not the builder"
+
+
+def flatten(value: object, prefix: str = "") -> dict[str, object]:
+    if isinstance(value, dict) and value:
+        pairs = [(str(k), v) for k, v in value.items()]
+    elif isinstance(value, list) and any(isinstance(v, dict) for v in value):
+        pairs = [(str(i), v) for i, v in enumerate(value)]
+    else:
+        return {prefix: value}
+    found: dict[str, object] = {}
+    for key, inner in pairs:
+        found |= flatten(inner, f"{prefix}.{key}" if prefix else key)
+    return found
+
+
+def constants(text: str) -> dict[str, object]:
+    found: dict[str, object] = {}
+    for node in ast.parse(text).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+        value = getattr(node, "value", None)
+        for target in targets:
+            if value is None or not isinstance(target, ast.Name) or not target.id.isupper():
+                continue
+            name = f"{target.id} +=" if isinstance(node, ast.AugAssign) else target.id
+            try:
+                found[name] = ast.literal_eval(value)
+            except (ValueError, TypeError):
+                found[name] = Source(ast.unparse(value))
+    return found
+
+
+class Source(str):
+    def __repr__(self) -> str:
+        return str(self)
+
+
+ABSENT = Source("(absent)")
+READERS: dict[str, Callable[[str], dict[str, object]]] = {
+    ".toml": lambda text: flatten(tomllib.loads(text)),
+    ".json": lambda text: flatten(json.loads(text or "{}")),
+    ".py": constants,
+}
+
+
+def changed_values(path: str, before: str, after: str) -> list[tuple[str, object, object]]:
+    reader = READERS.get(PurePosixPath(path).suffix)
+    if reader is None:
+        return []
+    old, new = ({k or "(top)": v for k, v in reader(t).items() if k or v} for t in (before, after))
+    pairs = [(k, old.get(k, ABSENT), new.get(k, ABSENT)) for k in dict.fromkeys([*old, *new])]
+    return [(k, a, b) for k, a, b in pairs if repr(a) != repr(b)]
+
+
+def held_keys(before: str, after: str) -> list[str]:
+    try:
+        changed = [k for k, _, _ in changed_values("kgme.toml", before, after)]
+    except ValueError:
+        return ["a kgme.toml that cannot be read"]
+    return [
+        k for k in changed
+        if k.split(".")[0] == "providers" or any(w in k.casefold() for w in HELD_WORDS)
+    ]  # fmt: skip
+
+
+def shown(values: list) -> str:
+    return ", ".join(f"`{v!r}`" for v in values)
+
+
+def limit_line(path: str, key: str, before: object, after: object) -> str:
+    name = f"`{path}` `{key}`"
+    if isinstance(before, list | tuple) and isinstance(after, list | tuple):
+        gone = [v for v in before if v not in after]
+        come = [v for v in after if v not in before]
+        moves = [f"removed {shown(gone)}"] if gone else []
+        moves += [f"added {shown(come)}"] if come else []
+        if moves:
+            return f"{name}: {'; '.join(moves)}"
+    return f"{name}: `{before!r}` → `{after!r}`"
+
+
+def limit_lines(path: str, before: str, after: str) -> list[str]:
+    try:
+        return [limit_line(path, *change) for change in changed_values(path, before, after)]
+    except (ValueError, SyntaxError):
+        return [f"`{path}` could not be read; its limits are not listed"]
+
+
+RELAND = (
+    "To land it again after an undo, cut a fresh branch from main and revert the undo commit there."
+)
+
+
+def sheet_token(head: str) -> str:
+    return f"sheet={head[:12]}"
+
+
+def sheet_text(
+    handoff: str, branch: str, merged: str, changed: list[str], limits: list[str],
+    covers: dict[str, list[Pass]],
+) -> str:  # fmt: skip
+    guarded = set(protected(changed))
+    files = [f"- `{p}`{' (safety code)' if p in guarded else ''}" for p in changed]
+    named = [
+        f"- {reviewer}: PASS in {', '.join(dict.fromkeys(p.audit for p in found))}"
+        for reviewer, found in covers.items()
+    ]
+    built = ", ".join(dict.fromkeys(p.builder for found in covers.values() for p in found))
+    return "\n".join([
+        f"# Safety code landed: {handoff}", "",
+        f"Merge {merged[:12]} of {branch} on {TRUNK}. Built by {built or UNKNOWN}.", "",
+        "## Limits, before and after", *([f"- {line}" for line in limits] or ["- none moved"]), "",
+        "## Reviewers", *(named or ["- none on record"]), "",
+        "## Files", *files, "",
+        "## Undo", f"Say \"undo {handoff}\" in chat. The conductor runs `kgme yes undo {handoff}` "
+        f"with those words, then `kgme land undo {handoff}`.", "", RELAND, "",
+    ])  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Landing:
+    id: str
+    handoff: str
+    head: str
+
+
+def standing(events: list[dict]) -> list[Landing]:
+    found: dict[tuple[str, str], Landing] = {}
+    for event in sorted(events, key=lambda e: e["id"]):
+        job = event.get("job") or ""
+        if event["kind"] != "note" or event["actor"] != ACTOR or not job.startswith("land:"):
+            continue
+        summary, handoff = event.get("summary") or "", job.removeprefix("land:")
+        if merged := MERGED.match(summary):
+            place = (handoff, merged["head"])
+            found.pop(place, None)
+            found[place] = Landing(event["id"], handoff, merged["head"])
+        elif undone := UNDONE.match(summary):
+            found.pop((handoff, undone["head"]), None)
+    return list(found.values())
+
+
+ANSWERS = {"land": (UNDONE,), "undo": (MERGED, UNDONE)}
+
+
+def asks(event: dict, act: str, handoff: str) -> bool:
+    job = event.get("job") or ""
+    if event["kind"] == "note" and event["actor"] == ACTOR and job == f"land:{handoff}":
+        return any(shape.match(event.get("summary") or "") for shape in ANSWERS.get(act, ()))
+    unit = job.removeprefix("review:")
+    mine = job != unit and unit.partition(":")[0] == handoff
+    return act == "land" and mine and is_pass(event)
+
+
+def answered(events: list[dict], act: str, handoff: str) -> dict | None:
+    found = [e for e in events if asks(e, act, handoff)]
+    return max(found, key=lambda e: e["id"]) if found else None
+
+
+def is_undone(events: list[dict], handoff: str, head: str) -> bool:
+    undone = any(
+        e["actor"] == ACTOR and e.get("job") == f"land:{handoff}" and e["kind"] == "note"
+        and (e.get("summary") or "").startswith(f"undone={head[:12]} ")
+        for e in events
+    )  # fmt: skip
+    return undone and not any(
+        entry.handoff == handoff and entry.head == head[:12] for entry in standing(events)
+    )
+
+
+def answered_id(events: list[dict], act: str, handoff: str) -> str:
+    return (answered(events, act, handoff) or {"id": ""})["id"]
+
+
+def undone_note(head: str, commit: str) -> str:
+    return f"undone={head[:12]} by {commit[:12]}"
+
+
 def owned(found: list[Pass], handoff: str) -> list[Pass]:
     return [p for p in found if p.unit == handoff or p.unit.startswith(f"{handoff}:")]
 
@@ -241,13 +445,7 @@ def merged_note(head: str, branch: str) -> str:
 
 
 def approve_line(head: str) -> str:
-    return f"kgme approve --what code --sha {head}"
-
-
-def approve_note(branch: str, integration: str) -> str:
-    if branch == integration:
-        return ""
-    return f"; kgme approve takes only the head of {integration} once the crew awaits approval"
+    return f"{head[:12]} needs a second PASS: kgme review --second --reviewer <another model>"
 
 
 def audits_of(events: list[dict], units: set[str]) -> list[str]:
