@@ -203,8 +203,9 @@ def check_adr(e: Entry) -> list[str]:
     if adr and e.acceptable:
         return []
     if adr:
-        return [f"(e) approved: {e.path} would accept {adr}, with no yes on record and no landed "
-                f"handoff that applies it; kgme yes accept {adr} --words <his words>"]  # fmt: skip
+        return [f"(e) approved: {e.path} would accept {adr}, with no yes of his newer than "
+                "its last commit and no landed handoff that applies it; "
+                f"kgme yes accept {adr} --words <his words>"]  # fmt: skip
     if any(fm.get("status") != "proposed" for fm in sides_of(e)):
         return [f"(e) approved: {e.path} would give an ADR a status other than proposed"]
     return []
