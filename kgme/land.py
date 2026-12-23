@@ -127,14 +127,43 @@ def review_jobs(events: list[dict]) -> dict[str, list[dict]]:
     return jobs
 
 
-def is_pass(event: dict) -> bool:
+def is_verdict(event: dict, word: str) -> bool:
     summary = event.get("summary") or ""
     return (
         event["kind"] == "outcome"
         and event.get("status") == "ok"
         and not (event.get("key") or "").startswith("loop:")
-        and " PASS sha=" in summary
+        and f" {word} sha=" in summary
     )
+
+
+def is_pass(event: dict) -> bool:
+    return is_verdict(event, "PASS")
+
+
+def standing_blocks(events: list[dict]) -> dict[str, str]:
+    last: dict[tuple[str, str], str] = {}
+    named: dict[str, str] = {}
+    for event in sorted(events, key=lambda e: e["id"]):
+        summary = event.get("summary") or ""
+        if not (event.get("job") or "").startswith("review:"):
+            continue
+        if event["kind"] == "intent" and (found := REVIEWER.search(summary)):
+            named[event["id"]] = found["model"]
+        sha = review.SHA_TOKEN.search(summary)
+        blocks = is_verdict(event, "BLOCK")
+        if sha is None or not (blocks or is_pass(event)):
+            continue
+        reviewer = named.get(event.get("ref") or "", "")
+        audit = review.AUDIT_TOKEN.search(summary)
+        digest, source = sha["sha"][:SHA_CHARS], audit["audit"] if audit else "no audit named"
+        said = f"the last verdict of {reviewer or UNKNOWN} on {digest} is BLOCK ({source})"
+        last[digest, reviewer.casefold() or event["id"]] = said if blocks else ""
+    return {sha: said for (sha, _), said in last.items() if said}
+
+
+def block_on(digests: tuple[str, ...], blocks: dict[str, str]) -> str:
+    return next((blocks[d] for d in digests if d in blocks), "")
 
 
 def green_before(history: list[dict], intent_id: str) -> bool:
