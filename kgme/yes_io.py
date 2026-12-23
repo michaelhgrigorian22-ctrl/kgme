@@ -129,7 +129,8 @@ def run_yes(
     found, why = read_answer(home or read_home(), words, since, now)
     if found is None:
         return refuse(why)
-    summary = yes.summary_of(act, target, f"{found.where}/{found.id}", words)
+    where = f"{found.where}/{found.id}"
+    summary = yes.summary_of(act, target, where, yes.stamp_of(found), words)
     if not yes.fits(summary):
         return refuse("the quote would not fit one ledger event unchanged; quote less of it")
     ledger.append(make("approval", key, summary), dirs)
