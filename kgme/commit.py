@@ -12,6 +12,8 @@ ADR_DIR = "docs/adr/"
 HANDOFF_DIR = "docs/handoff/"
 LEDGER_DIR = "logs/ledger"
 BRANCH = "main"
+ADR_ID = re.compile(r"ADR-\d{3,6}")
+APPLIES = re.compile(r"\(applies (?P<named>[^()]*)\)")
 MESSAGE = re.compile(r"[a-z][a-z0-9-]*: \S[^\n\r]*")
 PASS = "PASS"
 BLOCK = "BLOCK"
@@ -32,6 +34,8 @@ class Entry:
     respelled: str | None = None
     breaks: tuple[str, ...] = ()
     committed_breaks: tuple[str, ...] = ()
+    acceptable: bool = False
+    status_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -163,10 +167,44 @@ def sides_of(e: Entry) -> list[dict]:
     return [fm for fm, here in present if here] or [{}]
 
 
+def accepting(e: Entry) -> str:
+    adr = str(e.working.get("id") or "")
+    named = e.path.removeprefix(ADR_DIR).startswith(f"{adr}-") and ADR_ID.fullmatch(adr)
+    was = e.committed if e.in_head else {"id": adr, "status": "proposed"}
+    if not named or was.get("id") != adr or was.get("status") != "proposed":
+        return ""
+    return adr if e.working.get("status") == "accepted" else ""
+
+
+def accepted_text(text: str) -> str | None:
+    lines = text.split("\n")
+    for index, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return None
+        if line.rstrip() == "status: proposed":
+            return "\n".join([*lines[:index], "status: accepted", *lines[index + 1 :]])
+    return None
+
+
+def applies(text: str, adr: str) -> bool:
+    title = next((line for line in text.split("\n") if line.startswith("# ")), "")
+    found = APPLIES.search(title)
+    return found is not None and adr in ADR_ID.findall(found["named"])
+
+
 def check_adr(e: Entry) -> list[str]:
     if e.in_head and e.committed.get("status") != "proposed":
         status = e.committed.get("status") or "no readable status"
         return [f"(e) approved: {e.path} is an ADR committed with {status}; it is Michou's"]
+    adr = accepting(e)
+    if adr and not e.status_only:
+        return [f"(e) approved: {e.path} would accept {adr} with more than its status line "
+                "changed; commit it as proposed first"]  # fmt: skip
+    if adr and e.acceptable:
+        return []
+    if adr:
+        return [f"(e) approved: {e.path} would accept {adr}, with no yes on record and no landed "
+                f"handoff that applies it; kgme yes accept {adr} --words <his words>"]  # fmt: skip
     if any(fm.get("status") != "proposed" for fm in sides_of(e)):
         return [f"(e) approved: {e.path} would give an ADR a status other than proposed"]
     return []
