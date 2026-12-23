@@ -48,11 +48,22 @@ def second(fx: toy.Fixture, reviewer: str = OTHER) -> str:
     return toy.reviewed(fx, UNIT, patch_of(fx), reviewer)
 
 
+def judged(fx: toy.Fixture, word: str, reviewer: str, digest: str = "") -> None:
+    digest = digest or review_io.sha256_text(patch_of(fx))[:16]
+    fx.audits += 1
+    audit, key = f"AUDIT-{fx.audits:04d}", f"review:{UNIT}:{digest}"
+    toy.note(fx, "note", f"gate:{UNIT}:{fx.audits}", review.gate_summary(UNIT, 0, 0, "a" * 32))
+    words = f"review:{UNIT} cycle {fx.audits} sha={digest} reviewer={reviewer} ruled=-"
+    intent = toy.note(fx, "intent", key, words)
+    summary = review.summary_line(UNIT, fx.audits, word, digest, [], audit)
+    toy.note(fx, "outcome", key, summary, status="ok", ref=intent)
+
+
 def say_yes(fx: toy.Fixture, act: str = "land", target: str = HANDOFF) -> str:
     key = yes.key_for(act, target)
     event = events.make_event(
         source="kgme", actor=yes.ACTOR, kind="approval", job=key, key=key,
-        summary=yes.summary_of(act, target, "default/1", "yes"),
+        summary=yes.summary_of(act, target, "default/1", "2026-12-23T12:00:00-08:00", "yes"),
     )  # fmt: skip
     return ledger.append(event, toy.dirs(fx))
 
@@ -119,6 +130,58 @@ def test_an_unprotected_landing_writes_no_sheet(fx: toy.Fixture, capsys) -> None
     code, out = toy.land_now(fx, capsys)
     assert code == 0, out
     assert sheets(fx) == []
+
+
+@pytest.mark.parametrize("rel", ["kgme/tool.py", GUARD])
+@pytest.mark.parametrize("blocker", [REVIEWER, OTHER, "third-model"])
+def test_a_reviewer_whose_last_verdict_is_block_holds_the_landing(
+    fx: toy.Fixture, capsys, rel: str, blocker: str
+) -> None:
+    toy.build(fx, rel, "LIMIT = 1\n")
+    second(fx)
+    judged(fx, "BLOCK", blocker)
+    judged(fx, "PASS", next(m for m in (REVIEWER, OTHER) if m != blocker))
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 2, out
+    assert blocker in out and "is BLOCK" in out
+    assert toy.state(fx) == before
+    judged(fx, "PASS", blocker)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 0, out
+
+
+def test_a_block_on_the_whole_diff_holds_it_when_each_part_has_passed(
+    fx: toy.Fixture, capsys
+) -> None:
+    toy.build(fx, "kgme/tool.py", "VALUE = 1\n")
+    toy.build(fx, "kgme/more.py", "VALUE = 2\n")
+    judged(fx, "BLOCK", OTHER)
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 2 and "is BLOCK" in out, out
+    assert toy.state(fx) == before
+
+
+def test_a_block_on_one_part_holds_until_the_whole_has_a_pass(fx: toy.Fixture, capsys) -> None:
+    part = toy.build(fx, "kgme/tool.py", "VALUE = 1\n")
+    judged(fx, "BLOCK", OTHER, part)
+    toy.build(fx, "kgme/more.py", "VALUE = 2\n")
+    code, out = toy.land_now(fx, capsys)
+    assert code == 2 and "is BLOCK" in out, out
+    judged(fx, "PASS", REVIEWER)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 0, out
+
+
+def test_a_block_with_no_named_reviewer_is_never_cleared() -> None:
+    words = review.summary_line(UNIT, 1, "BLOCK", "a" * 16, [], "AUDIT-0001")
+    blocked = events.make_event(
+        source="kgme", actor="kgme.review", kind="outcome", job=f"review:{UNIT}", key="review:x",
+        summary=words, status="ok",
+    )  # fmt: skip
+    passed = {**blocked, "id": events.new_ulid(), "summary": words.replace("BLOCK", "PASS")}
+    assert set(land.standing_blocks([blocked, passed])) == {"a" * 16}
 
 
 def test_an_adr_lands_on_one_pass(fx: toy.Fixture, capsys) -> None:
