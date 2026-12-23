@@ -21,6 +21,7 @@ Instinct is the assistant on Michou's phone that reads his mail and calendar and
 ## What
 1. **One address that receives only this.** A mailbox or alias of its own, never his main inbox. KGME reads it and cannot send from it.
 2. **Fetch, by code.** Only mail from Instinct's address that passes the mail provider's sender checks is read. Anything else is counted and left alone. Attachments and links are listed, never opened.
+   - **Then a small trained classifier, before any language model.** It scores each message for injected instructions and cannot be talked into anything, because it only returns a number. Over the threshold, the message is held and listed for him, and no model reads it. It can miss a new trick, so items 3 and 7 hold without it.
 3. **Extract, by a model with no tools.** It fills fixed fields: what is asked, who asks, the due date, the project, a quote as evidence, how sure it is. An instruction inside a forwarded message is recorded as content and never followed.
 4. **Vet, by rule, then by the conductor.** The result is one of four:
    - *prepare*: a task opens, and a draft or a plan is made for him;
@@ -38,6 +39,7 @@ Instinct is the assistant on Michou's phone that reads his mail and calendar and
 - The same deadline twice gives one item with the later details.
 - A message holding a one-time code is dropped, and the code is in no file.
 - An item with no due date and low certainty becomes *ask*, never *prepare*.
+- A message over the classifier's threshold reaches no model. With the classifier switched off, a planted injection still causes no action.
 - The extractor is started with no tool.
 
 ## Outputs
