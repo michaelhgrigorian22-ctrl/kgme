@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(argv[1:])
     if argv[:1] == ["land"]:
         return run_land(argv[1:])
+    if argv[:1] == ["picker"]:
+        return run_picker(argv[1:])
     if argv[:1] == ["hook-errors"]:
         return run_hook_errors(argv[1:])
     if argv[:1] == ["handoff"]:
@@ -539,6 +541,19 @@ def run_land(argv: list[str]) -> int:
     args = build_land_parser().parse_args(argv)
     base = Path(args.base).resolve() if args.base else paths.root()
     return land_io.run_land(base, config.read_config(), args.handoff, args.branch)
+
+
+def run_picker(argv: list[str]) -> int:
+    from kgme import config, paths, picker, picker_io
+
+    args = picker.build_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    settings = config.read_config()
+    if args.action == "replay":
+        return picker_io.run_replay(base, settings, args)
+    if args.action == "label":
+        return picker_io.run_label(base, settings, args)
+    return picker_io.run_fit(base, settings, args)
 
 
 def run_handoff(argv: list[str]) -> int:
