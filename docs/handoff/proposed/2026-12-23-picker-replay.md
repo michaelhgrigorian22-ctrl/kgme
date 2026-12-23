@@ -51,9 +51,9 @@ Stands alone and changes nothing live. It shares the CLI module with 0107 and 01
 
 | decision | stakes | edge | score | asked |
 |---|---|---|---|---|
-| Home-folder chats left out: they may hold Tier 1 figures | 4 | 0.4 | 1.6 | yes |
+| Home-folder chats are read too, on the Claude plan (recommended: left out, as they may hold Tier 1 figures) | 4 | 0.4 | 1.6 | yes; Michou: include them for now (note 01MAH2Z2WED3G2NC44HFJCZVVV) |
 | Haiku is the cheap model, already on the Claude plan | 3 | 0.3 | 0.9 | no, listed |
 | No embedding model yet: it is an install | 3 | 0.3 | 0.9 | no, listed |
 
 ## Needs from Michou
-His go, the home-folder answer, and 30 labels after the replay.
+His go, and 30 labels after the replay. Answered 2026-12-23: the home-folder chats are in.
