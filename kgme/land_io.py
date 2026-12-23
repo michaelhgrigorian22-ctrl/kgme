@@ -7,14 +7,16 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from kgme import crew, events, land, ledger, merge, merge_rules, paths, workspace
+from kgme import crew, events, land, ledger, merge, merge_rules, paths, workspace, yes
 from kgme.review_io import gate_env, read_handoff_path
 from kgme.sync_git import run_git, write_lock
 
 LOCK_WAIT = merge_rules.LOCK_POLL_WAIT
 INDEX_WAIT, INDEX_POLL = 30.0, 0.25
 JOB = "land"
-ACTOR = "kgme.land"
+ACTOR = land.ACTOR
+SETTINGS_FILE = "kgme.toml"
+SHEETS = "land"
 CHECK = "make check"
 REFUSED, PROTECTED, FAILED = 2, 3, 1
 GIT_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError)
@@ -83,8 +85,30 @@ def read_builders(
     return land.builders(recorded, found)
 
 
-def read_commits(main: Path, head: str) -> list[str]:
-    fork = run_git(["merge-base", land.TRUNK, head], main).stdout.strip()
+def read_foreign_rules(main: Path) -> str:
+    here = paths.root().resolve()
+    if here == main.resolve():
+        return ""
+    return f"this copy of kgme runs from {here}; the rules on {land.TRUNK} judge, so run it there"
+
+
+def read_text_at(main: Path, commit: str, rel: str) -> str:
+    done = run_git(["show", f"{commit}:{rel}"], main, check=False)
+    return done.stdout if done.returncode == 0 else ""
+
+
+def read_held(main: Path, fork: str, head: str, changed: list[str]) -> list[str]:
+    named = [p for p in changed if land.fold(p) == SETTINGS_FILE]
+    if named and named != [SETTINGS_FILE]:
+        return [f"{', '.join(named)}, a second spelling of {SETTINGS_FILE}"]
+    if not named:
+        return []
+    texts = (read_text_at(main, commit, SETTINGS_FILE) for commit in (fork, head))
+    return land.held_keys(*texts)
+
+
+def read_commits(main: Path, head: str, trunk: str = land.TRUNK) -> list[str]:
+    fork = run_git(["merge-base", trunk, head], main).stdout.strip()
     listed = run_git(["rev-list", "--first-parent", "--reverse", f"{fork}..{head}"], main).stdout
     return [fork, *listed.split()]
 
@@ -134,7 +158,8 @@ def read_refusal(
     commits = read_commits(main, head)
     recorded = read_events(settings, main)
     found = land.passes(recorded, read_builders(settings, main, recorded, branch))
-    covered, reached, near = land.cover(len(commits) - 1, read_hashes(main, commits), found)
+    hashes = read_hashes(main, commits)
+    covered, reached, near = land.cover(len(commits) - 1, hashes, found)
     if covered is None:
         return REFUSED, land.uncovered(near, commits[reached], head), []
     if not land.owned(covered, handoff):
@@ -142,7 +167,17 @@ def read_refusal(
     changed = read_changed(main, commits[0], head)
     guarded = land.protected(changed)
     if guarded:
-        return PROTECTED, f"the diff touches {', '.join(guarded)}", covered
+        covers = land.full_covers(len(commits) - 1, hashes, found)
+        pair = land.two_covers(covers)
+        if not pair:
+            touched = f"the diff touches {', '.join(guarded)}"
+            return PROTECTED, f"{land.missing_cover(covers)}; {touched}", covered
+        covered = [*covered, *(p for mine in pair.values() for p in mine if p not in covered)]
+        held = read_held(main, commits[0], head, changed)
+        since = max(land.answered_id(recorded, "land", handoff), *(p.at for p in covered))
+        if held and yes.on_record(recorded, "land", handoff, after=since) is None:
+            needs = f"kgme yes land {handoff} --words <his words since the last PASS>"
+            return REFUSED, f"his yes is needed ({needs}) for {', '.join(held)}", covered
     clashing = land.clashes(read_local(main), changed)
     if clashing:
         return REFUSED, f"changed both locally and on {branch}: {', '.join(clashing)}", covered
@@ -337,6 +372,51 @@ def write_close(
     return f"filed {len(audits)} audit(s)" + (", the handoff in done/" if closed else kept) + waited
 
 
+def read_limits(main: Path, before: str, after: str, changed: list[str]) -> list[str]:
+    return [
+        line
+        for rel in land.protected(changed)
+        for line in land.limit_lines(
+            rel, read_text_at(main, before, rel), read_text_at(main, after, rel)
+        )
+    ]
+
+
+def write_sheet(
+    main: Path, settings: dict, handoff: str, branch: str, head: str, noted: Callable[[str], None]
+) -> str:
+    merged = read_merge_of(main, head)
+    recorded = read_events(settings, main)
+    token = land.sheet_token(head)
+    if not merged or any((e["summary"] or "").startswith(f"{token} ") for e in recorded):
+        return ""
+    before = f"{merged}^1"
+    changed = read_changed(main, before, merged)
+    if not land.protected(changed):
+        return ""
+    commits = read_commits(main, head, before)
+    found = land.passes(recorded, read_builders(settings, main, recorded, branch))
+    covers = land.full_covers(len(commits) - 1, read_hashes(main, commits), found)
+    limits = read_limits(main, before, merged, changed)
+    shown = land.two_covers(covers) or covers
+    text = land.sheet_text(handoff, branch, merged, changed, limits, shown)
+    sheet = paths.scratch_dir(settings, main) / SHEETS / f"{handoff.lower()}-{head[:12]}.md"
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    sheet.write_text(text, encoding="utf-8")
+    rel = sheet.relative_to(main).as_posix()
+    noted(f"{token} {rel}")
+    return f"; the diff sheet for Michou is {rel}"
+
+
+def run_sheet(
+    main: Path, settings: dict, handoff: str, branch: str, head: str, noted: Callable[[str], None]
+) -> str:
+    try:
+        return write_sheet(main, settings, handoff, branch, head, noted)
+    except (*GIT_ERRORS, ValueError) as error:
+        return f"; the diff sheet was not written: {read_reason(error)}"
+
+
 def write_workspaces(
     main: Path, settings: dict, branch: str, covered: list[land.Pass]
 ) -> list[str]:
@@ -377,6 +457,9 @@ def run_land(base: Path, settings: dict, handoff: str, branch: str = "", check: 
         print(f"kgme land: {words}", file=sys.stdout if code == 0 else sys.stderr)
         return code
 
+    foreign = read_foreign_rules(main)
+    if foreign:
+        return close(REFUSED, f"refused: {foreign}", "refused")
     head = merge.read_sha(main, f"refs/heads/{branch}")
     if not head:
         return close(REFUSED, f"refused: no branch {branch}", "refused")
@@ -438,6 +521,8 @@ def run_locked(
     code, why = 0, ""
     try:
         already = read_landed(main, head)
+        if already and land.is_undone(read_events(settings, main), handoff, head):
+            return REFUSED, f"refused: {landed} was undone. {land.RELAND}", "refused", []
         if already:
             covered = read_finish(main, settings, handoff, branch, head)
             landed = f"already landed: {landed}"
@@ -448,8 +533,7 @@ def run_locked(
     if not already:
         if code == PROTECTED:
             print(land.approve_line(head))
-            note = land.approve_note(branch, crew.integration_branch(handoff))
-            return PROTECTED, f"{token} waits for Michou: {why}{note}", "refused", []
+            return PROTECTED, f"{token} waits for a second PASS: {why}", "refused", []
         if code:
             return code, f"refused: {why}", "refused", []
         failed = write_merge(main, handoff, branch, head, check)
@@ -457,6 +541,8 @@ def run_locked(
             return FAILED, f"not landed: {failed}", "error", []
         noted(land.merged_note(head, branch))
         landed = f"landed {landed}"
+    sheet = run_sheet(main, settings, handoff, branch, head, noted) if covered else ""
+    landed += sheet
     if not covered:
         return 0, f"{landed}; nothing of {handoff} left to file", "ok", []
     try:
