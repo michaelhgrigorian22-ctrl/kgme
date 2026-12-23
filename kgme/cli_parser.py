@@ -12,7 +12,8 @@ import argparse
 CLASSES = ("blocking", "transient", "cosmetic", "advisory")
 # `kgme fence` has its own parser, which `kgme.cli.main` dispatches first; the main parser's
 # subcommand set is pinned by `tests/test_smoke.py`.
-FENCE_EPILOG = "also: kgme fence status|install|upgrade-wrapper (HANDOFF-0079)"
+YES_EPILOG = "kgme yes ACT ID --words QUOTE; kgme land undo HANDOFF-NNNN (HANDOFF-0144)"
+FENCE_EPILOG = f"also: kgme fence status|install|upgrade-wrapper (HANDOFF-0079); {YES_EPILOG}"
 COMMIT_EPILOG = "kgme commit --check|-m MESSAGE PATH... (HANDOFF-0102)"
 STATUS_EPILOG = "kgme status [--write] [--base DIR] (HANDOFF-0121)"
 HOOK_ERRORS_EPILOG = "kgme hook-errors [--since INSTANT] [--base DIR] (HANDOFF-0126)"
@@ -121,6 +122,9 @@ def build_parser() -> argparse.ArgumentParser:
     review_parser = subcommands.add_parser("review", help="run the review loop on the staged diff")
     review_parser.add_argument("--handoff", help="the handoff id under review, e.g. HANDOFF-0029")
     review_parser.add_argument("--reviewer", help="Codex model id; default from kgme.toml [models]")
+    review_parser.add_argument(
+        "--second", action="store_true", help="review a diff that has a PASS, with another model"
+    )
     review_parser.add_argument("--arbiter", help="who rules on disputes; default from kgme.toml")
     review_parser.add_argument(
         "--dispositions", help="file: the builder's dispositions of prior findings"
@@ -237,6 +241,26 @@ def build_fence_parser() -> argparse.ArgumentParser:
     return fence
 
 
+def build_yes_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kgme yes", description="Record Michou's yes, checked against his own message."
+    )
+    parser.add_argument("act", choices=("open", "accept", "land", "undo", "override", "remove"))
+    parser.add_argument("id", help="what the yes is for: HANDOFF-NNNN, ADR-NNN, or a workspace")
+    parser.add_argument("--words", required=True, help="a quote of his message, verbatim")
+    parser.add_argument("--base", help="the checkout to record in (default: this one)")
+    return parser
+
+
+def build_undo_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kgme land undo", description="Revert a handoff's landing, on Michou's yes."
+    )
+    parser.add_argument("handoff", help="the landed handoff, HANDOFF-NNNN")
+    parser.add_argument("--base", help="a checkout of the repository (default: this one)")
+    return parser
+
+
 def build_commit_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kgme commit", description="A binary-checked commit of the conductor's documents."
@@ -270,7 +294,7 @@ def build_hook_errors_parser() -> argparse.ArgumentParser:
 
 def build_land_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="kgme land", description="Land a reviewed, green, unprotected branch on main."
+        prog="kgme land", description="Land a reviewed, green branch on main."
     )
     parser.add_argument("--handoff", required=True, help="the handoff whose branch lands")
     parser.add_argument("--branch", default="", help="default: crew/<handoff>/integration")
