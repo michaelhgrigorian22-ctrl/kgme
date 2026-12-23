@@ -1,0 +1,152 @@
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from kgme import capture, conductor, events
+
+JOB = "yes"
+ACTOR = "kgme.yes"
+MALFORMED = "yes:malformed"
+HANDOFF_ID = re.compile(r"HANDOFF-\d{4,8}")
+UNIT_ID = re.compile(r"HANDOFF-\d{4,8}(?::[a-z0-9][a-z0-9-]{0,40})?")
+ADR_ID = re.compile(r"ADR-\d{3,6}")
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
+ACTS = {
+    "open": HANDOFF_ID,
+    "accept": ADR_ID,
+    "land": HANDOFF_ID,
+    "undo": HANDOFF_ID,
+    "override": UNIT_ID,
+    "remove": NAME,
+}
+HIS_SOURCES = ("local", "gui", "telegram")
+WINDOW = timedelta(hours=24)
+SKEW = timedelta(minutes=2)
+MIN_CHARS = 2
+MILLISECONDS = 1e11
+NOTICES = ("[IMPORTANT:", "[ASYNC DELEGATION")
+INTERNAL = "INTERNAL NOTIFICATION"
+CONTEXT = "[Context from the interrupted assistant response]"
+MARKER = re.compile(r"\[(?P<close>/|END\b)?[^\[\]\n]*OUT-OF-BAND USER MESSAGE[^\[\]\n]*\]")
+
+
+@dataclass(frozen=True)
+class Message:
+    where: str
+    id: str
+    content: str
+    at: datetime | None
+    generated: bool
+
+
+def normal(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text).split())
+
+
+def instant_of(value: object) -> datetime | None:
+    try:
+        seconds = float(str(value))
+    except ValueError:
+        try:
+            found = datetime.fromisoformat(str(value))
+        except ValueError:
+            return None
+        return found if found.tzinfo is not None else None
+    try:
+        return datetime.fromtimestamp(
+            seconds / 1000 if seconds > MILLISECONDS else seconds
+        ).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def between_markers(content: str) -> list[str]:
+    found, start = [], -1
+    for marker in MARKER.finditer(content):
+        if marker["close"] is None:
+            start = marker.end()
+        elif start >= 0:
+            found.append(content[start : marker.start()])
+            start = -1
+    return found
+
+
+def after_context(block: str) -> list[str]:
+    lines = [line for line in block.split("\n") if line.strip()]
+    return lines[-1:] if len(lines) > 1 else []
+
+
+def his_parts(content: str) -> list[str]:
+    text = content.strip()
+    if not text or text.startswith((*NOTICES, "\x00")) or INTERNAL in text:
+        return []
+    if text.startswith(CONTEXT):
+        return [p for part in after_context(text[len(CONTEXT) :]) for p in his_parts(part)]
+    opening = MARKER.search(text)
+    if text.startswith("[") and (opening is None or opening.start() != 0):
+        return []
+    if opening is not None:
+        return [p for part in between_markers(text) for p in his_parts(part)]
+    return [text]
+
+
+def holds(part: str, words: str) -> bool:
+    quote = re.escape(normal(words))
+    return re.search(rf"(?<!\w){quote}(?!\w)", normal(part)) is not None
+
+
+def is_his(message: Message, words: str, since: datetime, now: datetime) -> bool:
+    if message.generated or message.at is None:
+        return False
+    if not since <= message.at <= now + SKEW:
+        return False
+    return any(holds(part, words) for part in his_parts(message.content))
+
+
+def newest(messages: list[Message], words: str, since: datetime, now: datetime) -> Message | None:
+    found = [m for m in messages if is_his(m, words, since, now)]
+    return max(found, key=lambda m: m.at or now) if found else None
+
+
+def key_for(act: str, target: str) -> str:
+    return f"{JOB}:{act}:{target}"
+
+
+def summary_of(act: str, target: str, message: str, words: str) -> str:
+    return f"yes {act} {target} message={message}: {words}"
+
+
+def fits(summary: str) -> bool:
+    kept = events.clip(events.redact(summary)) == summary
+    return kept and conductor.tag(summary).startswith(summary)
+
+
+def problem(act: str, target: str, words: str) -> str:
+    if act not in ACTS:
+        return f"{act[:20]} is not one of {', '.join(ACTS)}"
+    if not ACTS[act].fullmatch(target):
+        return f"{target[:40]} is not an id `{act}` takes"
+    if len(words.strip()) < MIN_CHARS:
+        return f"the quote is under {MIN_CHARS} characters"
+    try:
+        capture.check_words(words)
+    except capture.Unreadable as error:
+        return str(error).replace("capture one line", "quote one line")
+    if not fits(summary_of(act, target, "-", words)):
+        return "the quote would not fit one ledger event unchanged; quote less of it"
+    return ""
+
+
+def on_record(recorded: list[dict], act: str, target: str, after: str = "") -> dict | None:
+    key = key_for(act, target)
+    found = [
+        e
+        for e in recorded
+        if e["kind"] == "approval"
+        and e["actor"] == ACTOR
+        and e["job"] == key
+        and e["key"] == key
+        and e["id"] > after
+    ]
+    return max(found, key=lambda e: e["id"]) if found else None
