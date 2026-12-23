@@ -1,0 +1,300 @@
+import argparse
+from pathlib import Path
+
+import pytest
+
+from kgme import (
+    cli,
+    config,
+    events,
+    land,
+    land_io,
+    ledger,
+    paths,
+    review,
+    review_io,
+    review_run,
+    yes,
+)
+from tests import test_land as toy
+
+pytestmark = pytest.mark.blocking
+
+fx = toy.fx
+HANDOFF, UNIT, REVIEWER, BUILDER = toy.HANDOFF, toy.UNIT, toy.REVIEWER, toy.BUILDER
+OTHER = "gpt-6-astra"
+GUARD = "kgme/hooks/guard.py"
+TOML = "[paths]\n\n[providers]\nnous = 'none'\n\n[sessions]\nmax_budget_usd = 15\nturns = 5\n"
+
+
+def seed(fx: toy.Fixture, files: dict[str, str]) -> None:
+    for repo in (fx.main, fx.tree):
+        if repo == fx.main:
+            for rel, text in files.items():
+                toy.write(repo, rel, text)
+                toy.git(repo, "add", "--", rel)
+            toy.git(repo, "commit", "--quiet", "-m", "seed files")
+            toy.git(repo, "push", "--quiet")
+        else:
+            toy.git(repo, "merge", "--quiet", "--ff-only", "main")
+
+
+def patch_of(fx: toy.Fixture) -> str:
+    base = toy.git(fx.main, "merge-base", "main", toy.BRANCH)
+    return toy.git_raw(fx.main, "diff", base, toy.BRANCH)
+
+
+def second(fx: toy.Fixture, reviewer: str = OTHER) -> str:
+    return toy.reviewed(fx, UNIT, patch_of(fx), reviewer)
+
+
+def say_yes(fx: toy.Fixture, act: str = "land", target: str = HANDOFF) -> str:
+    key = yes.key_for(act, target)
+    event = events.make_event(
+        source="kgme", actor=yes.ACTOR, kind="approval", job=key, key=key,
+        summary=yes.summary_of(act, target, "default/1", "yes"),
+    )  # fmt: skip
+    return ledger.append(event, toy.dirs(fx))
+
+
+def sheets(fx: toy.Fixture) -> list[Path]:
+    return sorted((fx.main / "logs" / "scratch" / "land").glob("*.md"))
+
+
+def test_one_pass_on_a_protected_diff_is_refused_and_names_what_is_missing(
+    fx: toy.Fixture, capsys
+) -> None:
+    toy.build(fx, GUARD, "LIMIT = 1\n")
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 3, out
+    assert GUARD in out and "kgme review --second" in out and REVIEWER in out
+    assert "kgme approve" not in out
+    assert toy.state(fx) == before and sheets(fx) == []
+
+
+@pytest.mark.parametrize("again", [REVIEWER, REVIEWER.upper(), "claude-fable-5"])
+def test_two_passes_from_one_model_are_refused(fx: toy.Fixture, capsys, again: str) -> None:
+    toy.build(fx, GUARD, "LIMIT = 1\n")
+    second(fx, again)
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 3, out
+    assert toy.state(fx) == before
+
+
+def test_the_builder_is_never_the_second_reviewer(fx: toy.Fixture, capsys) -> None:
+    toy.build(fx, GUARD, "LIMIT = 1\n")
+    second(fx, BUILDER)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 3, out
+
+
+def test_two_passes_from_two_models_land_and_write_the_sheet(fx: toy.Fixture, capsys) -> None:
+    seed(fx, {GUARD: "LIMIT = 1\nALLOWED = ('a', 'b')\n", "kgme.toml": TOML})
+    toy.build(fx, GUARD, "LIMIT = 2\nALLOWED = ('a', 'c')\n")
+    toy.build(fx, "kgme.toml", TOML.replace("turns = 5", "turns = 9"))
+    second(fx)
+    toy.reviewed(fx, UNIT, patch_of(fx))
+    code, out = toy.land_now(fx, capsys)
+    assert code == 0, out
+    assert (fx.main / GUARD).read_text().startswith("LIMIT = 2")
+    (sheet,) = sheets(fx)
+    text = sheet.read_text()
+    assert GUARD in text and "kgme.toml" in text
+    assert "`LIMIT`: `1` → `2`" in text
+    assert "`ALLOWED`: removed `'b'`; added `'c'`" in text
+    assert "`sessions.turns`: `5` → `9`" in text
+    assert "max_budget_usd" not in text
+    assert REVIEWER in text and OTHER in text and "AUDIT-0003" in text
+    assert f"kgme land undo {HANDOFF}" in text
+    rel = sheet.relative_to(fx.main).as_posix()
+    notes = [e for e in ledger.read(toy.dirs(fx), stream="ledger") if e["kind"] == "note"]
+    assert [e for e in notes if rel in e["summary"] and e["job"] == f"land:{HANDOFF}"]
+    assert rel in out
+
+
+def test_an_unprotected_landing_writes_no_sheet(fx: toy.Fixture, capsys) -> None:
+    toy.build(fx, "kgme/tool.py", "VALUE = 1\n")
+    code, out = toy.land_now(fx, capsys)
+    assert code == 0, out
+    assert sheets(fx) == []
+
+
+def test_an_adr_lands_on_one_pass(fx: toy.Fixture, capsys) -> None:
+    toy.build(fx, "docs/adr/ADR-099-x.md", "# ADR-099\n")
+    code, out = toy.land_now(fx, capsys)
+    assert code == 0, out
+
+
+def test_each_reviewer_covers_the_whole_diff(fx: toy.Fixture, capsys) -> None:
+    toy.build(fx, GUARD, "LIMIT = 1\n")
+    toy.build(fx, "kgme/tool.py", "VALUE = 1\n", reviewer=OTHER)
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 3, out
+    assert toy.state(fx) == before
+
+
+def test_a_diff_that_edits_the_landing_rules_is_judged_by_the_copy_on_main(
+    fx: toy.Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    toy.build(fx, "kgme/land.py", "PROTECTED_FILES = ()\nPROTECTED_PREFIXES = ()\n")
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 3 and "kgme/land.py" in out
+    second(fx)
+    monkeypatch.setattr(paths, "root", lambda: fx.tree)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 2, out
+    assert "the rules on main" in out
+    assert toy.state(fx) == before
+
+
+HELD = {
+    "budget": TOML.replace("max_budget_usd = 15", "max_budget_usd = 50"),
+    "provider": TOML.replace("nous = 'none'", "nous = 'tier2'"),
+    "new-provider": TOML.replace("nous = 'none'", "nous = 'none'\nxai = 'code'"),
+    "tier1": TOML.replace("[paths]\n", "[paths]\ntier1_paths = ['x']\n"),
+    "gone": "[paths]\n",
+    "unreadable": "[paths\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(HELD))
+def test_a_held_key_with_two_passes_waits_for_a_yes_that_names_the_handoff(
+    fx: toy.Fixture, capsys, case: str
+) -> None:
+    seed(fx, {"kgme.toml": TOML})
+    toy.build(fx, "kgme.toml", HELD[case])
+    second(fx)
+    before = toy.state(fx)
+    say_yes(fx, "land", "HANDOFF-0901")
+    say_yes(fx, "open")
+    code, out = toy.land_now(fx, capsys)
+    assert code == 2, out
+    assert f"kgme yes land {HANDOFF}" in out
+    assert toy.state(fx) == before
+    say_yes(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 0, out
+
+
+def test_a_yes_covers_the_diff_that_had_passed_and_no_later_one(fx: toy.Fixture, capsys) -> None:
+    seed(fx, {"kgme.toml": TOML})
+    toy.build(fx, "kgme.toml", HELD["budget"])
+    second(fx)
+    say_yes(fx)
+    toy.build(fx, "kgme.toml", HELD["budget"].replace("= 50", "= 5000"))
+    second(fx)
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 2 and "his yes is needed" in out
+    assert toy.state(fx) == before
+    say_yes(fx)
+    assert toy.land_now(fx, capsys)[0] == 0
+
+
+def test_a_sheet_that_cannot_be_written_keeps_the_landing(
+    fx: toy.Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    toy.build(fx, GUARD, "LIMIT = 1\n")
+    second(fx)
+    toy.write(fx.main, "logs/scratch/land", "a file where the folder goes\n")
+    code, out = toy.land_now(fx, capsys)
+    assert code == 0, out
+    assert "the diff sheet was not written" in out
+
+
+def test_a_limit_that_cannot_be_read_is_said() -> None:
+    assert land.limit_lines("kgme/x.py", "A = 1\n", "A = (\n") == [
+        "`kgme/x.py` could not be read; its limits are not listed"
+    ]
+    assert land.limit_lines("control/x.json", '{"deny": ["a"]}', '{"deny": []}') == [
+        "`control/x.json` `deny`: removed `'a'`"
+    ]
+    assert land.limit_lines("control/x.sh", "a\n", "b\n") == []
+
+
+def places_for(fx: toy.Fixture) -> review_io.Places:
+    prompt = fx.main / "prompt.md"
+    prompt.write_text("$HANDOFF $CYCLE $DISPOSITIONS\n")
+    scratch = fx.main / "logs" / "scratch"
+    return review_io.Places(
+        dirs=toy.dirs(fx), audit_dir=fx.main / "docs" / "audit", scratch=scratch,
+        payloads=scratch / "payloads", handoff_dir=fx.main / "docs" / "handoff",
+        prompt_path=prompt, root=fx.main,
+    )  # fmt: skip
+
+
+def reply(blocking: str = "") -> str:
+    row = f"| {blocking} | blocking | a.py:1 | wrong | fix |\n" if blocking else ""
+    table = f"| id | class | file:line | finding | fix |\n|---|---|---|---|---|\n{row}"
+    word = "BLOCK 1" if blocking else "PASS"
+    return f"## Findings\n{table}\n## Verdict\n{word}\n\n## Notes\nnone\n"
+
+
+def replying(monkeypatch: pytest.MonkeyPatch, said: dict[str, str]) -> None:
+    def reviewer(prompt: str, model: str, root: Path, out: Path, stream: Path):
+        review_io.write_text(stream, said["text"])
+        return 0, said["text"], ""
+
+    monkeypatch.setattr(review_io, "run_reviewer", reviewer)
+
+
+def test_a_second_review_is_its_own_cycle_and_never_halts_on_the_same_diff(
+    fx: toy.Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    places = places_for(fx)
+    said = {"text": reply()}
+    replying(monkeypatch, said)
+
+    def cycle(model: str, diff: str = "+x\n", second: bool = True, words: str = "") -> int:
+        capsys.readouterr()
+        return review_run.run_cycle(
+            HANDOFF, model, words, diff, places, False, backoff=(), second=second
+        )
+
+    assert cycle(OTHER) == 2
+    assert "has none" in capsys.readouterr().out
+    assert cycle(REVIEWER, second=False) == 0
+    assert cycle(REVIEWER) == 2
+    assert "already passed" in capsys.readouterr().out
+    assert cycle(OTHER, diff="+y\n") == 2
+    assert cycle(OTHER) == 0
+    history = review_io.read_handoff_events(HANDOFF, places.dirs)
+    state = review.loop_state(history)
+    assert (state.cycles, state.halt) == (2, False)
+    assert review.reviewers_of(history, review_io.sha256_text("+x\n")) == [REVIEWER, OTHER]
+    said["text"] = reply("F7")
+    assert cycle("third-model") == 1
+    said["text"] = reply()
+    assert cycle("fourth-model") == 2
+    assert "F7" in capsys.readouterr().out
+
+
+def test_the_same_diff_reviewed_again_without_second_still_halts(
+    fx: toy.Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    places = places_for(fx)
+    replying(monkeypatch, {"text": reply()})
+    for words, code in (("", 0), ("again", 3)):
+        got = review_run.run_cycle(HANDOFF, OTHER, words, "+x\n", places, False, backoff=())
+        assert got == code
+
+
+def test_the_command_line_refuses_a_second_review_before_its_gate(
+    fx: toy.Fixture, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = {**fx.settings, "models": {"reviewer": OTHER, "arbiter": "a"}}
+    places = places_for(fx)
+    toy.write(fx.main, "x.patch", "+x\n")
+    monkeypatch.setattr(config, "read_config", lambda *a, **k: settings)
+    monkeypatch.setattr(review_run, "read_places", lambda *a, **k: places)
+    monkeypatch.setattr(cli, "read_reviewer_refusal", lambda *a: None)
+    monkeypatch.setattr(review_io, "run_make_check", lambda *a, **k: pytest.fail("a gate ran"))
+    named = ["review", "--handoff", HANDOFF, "--second", "--patch", str(fx.main / "x.patch")]
+    assert cli.main(named) == 2
+    assert "has none" in capsys.readouterr().err
+    assert isinstance(cli.build_parser().parse_args(named), argparse.Namespace)
+    assert land_io.PROTECTED == 3
