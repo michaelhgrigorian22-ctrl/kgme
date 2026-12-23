@@ -5,7 +5,9 @@ created: 2026-12-23T01:01:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-23T02:03:45-08:00
+report: docs/audit/2026-12-23-picker-replay.md
 depends_on: []
 ---
 
