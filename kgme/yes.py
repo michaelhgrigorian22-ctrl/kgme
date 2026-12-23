@@ -28,6 +28,9 @@ MILLISECONDS = 1e11
 NOTICES = ("[IMPORTANT:", "[ASYNC DELEGATION")
 INTERNAL = "INTERNAL NOTIFICATION"
 CONTEXT = "[Context from the interrupted assistant response]"
+INTERRUPTED = "[This response was interrupted by a user correction.]"
+OPENINGS = re.compile("|".join(re.escape(opening) for opening in (*NOTICES, CONTEXT)))
+SAID = re.compile(r"yes \S+ \S+ message=\S+ at=(?P<at>\S+): ")
 MARKER = re.compile(r"\[(?P<close>/|END\b)?[^\[\]\n]*OUT-OF-BAND USER MESSAGE[^\[\]\n]*\]")
 
 
@@ -72,23 +75,31 @@ def between_markers(content: str) -> list[str]:
     return found
 
 
-def after_context(block: str) -> list[str]:
-    lines = [line for line in block.split("\n") if line.strip()]
-    return lines[-1:] if len(lines) > 1 else []
+def after_context(block: str) -> str:
+    lines = block.split("\n")
+    if INTERRUPTED not in lines:
+        return ""
+    return "\n".join(lines[len(lines) - lines[::-1].index(INTERRUPTED) :])
+
+
+def before_opening(text: str) -> str:
+    later = OPENINGS.search(text, 1)
+    return text[: later.start()] if later else text
 
 
 def his_parts(content: str) -> list[str]:
     text = content.strip()
     if not text or text.startswith((*NOTICES, "\x00")) or INTERNAL in text:
         return []
-    if text.startswith(CONTEXT):
-        return [p for part in after_context(text[len(CONTEXT) :]) for p in his_parts(part)]
+    kept = before_opening(text)
+    if kept.startswith(CONTEXT):
+        return his_parts(after_context(kept))
     opening = MARKER.search(text)
     if text.startswith("[") and (opening is None or opening.start() != 0):
         return []
     if opening is not None:
-        return [p for part in between_markers(text) for p in his_parts(part)]
-    return [text]
+        return [p for part in between_markers(kept) for p in his_parts(part)]
+    return [kept]
 
 
 def holds(part: str, words: str) -> bool:
@@ -113,8 +124,17 @@ def key_for(act: str, target: str) -> str:
     return f"{JOB}:{act}:{target}"
 
 
-def summary_of(act: str, target: str, message: str, words: str) -> str:
-    return f"yes {act} {target} message={message}: {words}"
+def summary_of(act: str, target: str, message: str, at: str, words: str) -> str:
+    return f"yes {act} {target} message={message} at={at}: {words}"
+
+
+def stamp_of(message: Message) -> str:
+    return message.at.isoformat(timespec="seconds") if message.at else "-"
+
+
+def said_at(event: dict) -> datetime | None:
+    found = SAID.match(event.get("summary") or "")
+    return instant_of(found["at"]) if found else None
 
 
 def fits(summary: str) -> bool:
@@ -133,7 +153,7 @@ def problem(act: str, target: str, words: str) -> str:
         capture.check_words(words)
     except capture.Unreadable as error:
         return str(error).replace("capture one line", "quote one line")
-    if not fits(summary_of(act, target, "-", words)):
+    if not fits(summary_of(act, target, "-", "-", words)):
         return "the quote would not fit one ledger event unchanged; quote less of it"
     return ""
 
