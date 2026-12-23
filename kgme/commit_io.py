@@ -161,12 +161,19 @@ def read_done_text(repo: Path, settings: dict, handoff: str) -> str:
     return read_committed_text(repo, rel)
 
 
+def read_answered(repo: Path, rel: str, event: dict | None) -> bool:
+    said = yes.said_at(event) if event else None
+    log = ["--literal-pathspecs", "log", "-1", "--first-parent", "--format=%ct", "--", rel]
+    touched = yes.instant_of(run_git(log, repo).stdout.strip())
+    return said is not None and touched is not None and said > touched
+
+
 def read_acceptable(repo: Path, settings: dict, entry: commit.Entry) -> commit.Entry:
     adr = commit.accepting(entry) if entry.path.startswith(commit.ADR_DIR) else ""
     if not adr:
         return entry
     recorded = ledger.read(ledger.read_base_dirs(settings, repo), stream="ledger")
-    clear = yes.on_record(recorded, "accept", adr) is not None or any(
+    clear = read_answered(repo, entry.path, yes.on_record(recorded, "accept", adr)) or any(
         commit.applies(read_done_text(repo, settings, handoff), adr)
         for handoff in {landing.handoff for landing in land.standing(recorded)}
     )
