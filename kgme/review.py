@@ -23,6 +23,8 @@ BLOCKING_IN_LEDGER = re.compile(r"blocking=#(?P<count>\d+):ledger")
 AUDIT_TOKEN = re.compile(r"audit=(?P<audit>AUDIT-\d{4})")
 SHA_TOKEN = re.compile(r"\bsha=(?P<sha>[0-9a-f]{6,})")
 RULED_TOKEN = re.compile(r"\bruled=(?P<ids>[F0-9,]+|-)")
+REVIEWER_TOKEN = re.compile(r"\breviewer=(?P<model>\S+)")
+SECOND_TOKEN = " second=yes"
 FAILING_TOKEN = re.compile(r"\bfailing=(?P<count>\d+)")
 TREE_CHARS = 32
 TREE_TOKEN = re.compile(rf"\btree=(?P<tree>[0-9a-f]{{{TREE_CHARS}}})\b")
@@ -108,6 +110,43 @@ def gate_summary(handoff: str, code: int, failing: int, tree: str = "") -> str:
     return f"{line} tree={tree[:TREE_CHARS]}" if tree else line
 
 
+def same_model(one: str, other: str) -> bool:
+    a, b = one.casefold(), other.casefold()
+    return a in b or b in a
+
+
+def reviewers_of(handoff_events: list[dict], sha: str) -> list[str]:
+    named = {
+        e["id"]: found["model"]
+        for e in handoff_events
+        if e["kind"] == "intent" and (found := REVIEWER_TOKEN.search(e["summary"] or ""))
+    }
+    return [
+        named.get(e.get("ref") or "", "")
+        for e in handoff_events
+        if e["kind"] == "outcome"
+        and e["status"] == "ok"
+        and not (e["key"] or "").startswith("loop:")
+        and f" PASS sha={sha[:16]} " in (e["summary"] or "")
+    ]
+
+
+def second_refusal(handoff_events: list[dict], sha: str, model: str) -> str:
+    passed = reviewers_of(handoff_events, sha)
+    if not passed:
+        return f"--second reviews a diff that already has a PASS; {sha[:16]} has none"
+    if "" in passed:
+        return f"the reviewer of the PASS on {sha[:16]} is not on record"
+    same = [r for r in passed if same_model(model, r)]
+    if same:
+        return f"{same[0]} already passed {sha[:16]}; name another model with --reviewer"
+    state = loop_state(handoff_events)
+    still = [i for i in state.open_ids if state.rulings.get(i, "blocking") == "blocking"]
+    if still:
+        return f"the last cycle blocks on {', '.join(still)}; fix it or have it ruled first"
+    return ""
+
+
 def same_tree(tree: str, recorded: str) -> bool:
     return len(recorded) == TREE_CHARS and tree[:TREE_CHARS] == recorded
 
@@ -188,6 +227,7 @@ def loop_state(handoff_events: list[dict]) -> LoopState:
     seen_before: dict[str, set[str]] = {}  # finding -> the diffs reviewed before its ruling
     every_sha: list[str] = []
     intent_ruled: dict[str, set[str]] = {}  # a cycle's intent -> the rulings it knew
+    seconds: dict[str, str] = {}
     returned: list[str] = []
     shas: list[str] = []
     gates: list[int] = []
@@ -198,6 +238,9 @@ def loop_state(handoff_events: list[dict]) -> LoopState:
         key = event["key"] or ""
         if event["kind"] == "intent" and (named := RULED_TOKEN.search(event["summary"] or "")):
             intent_ruled[event["id"]] = set(named["ids"].split(",")) - {"-"}
+        if event["kind"] == "intent" and SECOND_TOKEN in (event["summary"] or ""):
+            model = REVIEWER_TOKEN.search(event["summary"])
+            seconds[event["id"]] = model["model"] if model else ""
         if event["kind"] == "approval":
             cycles, shas, gates, ruled_at, returned, active_halt = [], [], [], {}, [], False
         elif event["kind"] == "note" and key.startswith("ruling:"):
@@ -228,7 +271,8 @@ def loop_state(handoff_events: list[dict]) -> LoopState:
                 and (knew is None or i in knew)
             )  # fmt: skip
             cycles.append(current)
-            shas.append(reviewed)
+            by = seconds.get(event.get("ref") or "")
+            shas.append(f"{reviewed}@{by}" if by and reviewed else reviewed)
             every_sha.append(reviewed)
             total += 1
             audit = AUDIT_TOKEN.search(event["summary"])
