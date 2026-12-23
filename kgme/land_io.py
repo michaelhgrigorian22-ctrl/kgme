@@ -158,10 +158,21 @@ def read_refusal(
     commits = read_commits(main, head)
     recorded = read_events(settings, main)
     found = land.passes(recorded, read_builders(settings, main, recorded, branch))
-    hashes = read_hashes(main, commits)
+    every, blocks, met = read_hashes(main, commits), land.standing_blocks(recorded), []
+    whole = land.block_on(every(0, len(commits) - 1), blocks)
+    if whole:
+        return REFUSED, whole, []
+
+    def hashes(start: int, end: int) -> tuple[str, ...]:
+        said = land.block_on(every(start, end), blocks)
+        if said:
+            met.append(said)
+        return () if said else every(start, end)
+
     covered, reached, near = land.cover(len(commits) - 1, hashes, found)
     if covered is None:
-        return REFUSED, land.uncovered(near, commits[reached], head), []
+        why = land.uncovered(near, commits[reached], head)
+        return REFUSED, "; ".join([why, *dict.fromkeys(met)]), []
     if not land.owned(covered, handoff):
         return REFUSED, f"no PASS of {handoff} covers any part of {branch}", []
     changed = read_changed(main, commits[0], head)
