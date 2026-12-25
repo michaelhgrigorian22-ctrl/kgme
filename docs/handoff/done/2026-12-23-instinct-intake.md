@@ -5,7 +5,9 @@ created: 2026-12-23T01:58:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T14:44:37-08:00
+report: docs/audit/2026-12-25-instinct-intake.md
 depends_on: [HANDOFF-0144, HANDOFF-0145]
 ---
 
