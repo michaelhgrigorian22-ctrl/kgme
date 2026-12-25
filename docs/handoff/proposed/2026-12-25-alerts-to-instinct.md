@@ -6,7 +6,7 @@ from: claude-code
 to: claude-code
 tier: 2
 status: proposed
-depends_on: []
+depends_on: [HANDOFF-0145]
 ---
 
 # Proposal 0153: one command tells Michou that an agent is stuck (applies ADR-043)
@@ -38,7 +38,7 @@ SMTP, Keychain and Hermes are stubs. No test opens a connection.
 
 ## Outputs
 - `kgme/alert.py`, `kgme/alert_io.py`
-- `kgme/cli.py`, `kgme/cli_parser.py`
+- `kgme/commands/alert.py`, the one command module, in the folder HANDOFF-0145 adds
 - `tests/test_alert.py`
 - one report under `docs/audit/`
 
