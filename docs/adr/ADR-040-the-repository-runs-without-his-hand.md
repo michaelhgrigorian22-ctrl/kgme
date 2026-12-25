@@ -1,7 +1,7 @@
 ---
 id: ADR-040
 type: decision
-status: proposed
+status: accepted
 created: 2026-12-23T01:48:00-08:00
 author: claude-code
 source: stated
