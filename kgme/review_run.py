@@ -32,7 +32,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from kgme import events, ledger, review, review_io, review_parse, review_text
+from kgme import events, gate, ledger, review, review_io, review_parse, review_text
 from kgme.review_io import Places, read_places  # noqa: F401 - the CLI reaches them here
 
 ATTEMPTS = 3
@@ -366,7 +366,7 @@ def write_gate(
             handoff,
             f"gate:{handoff}:{gates + 1}",
             review_io.first_intent_id(history),
-            review.gate_summary(handoff, code, failing, tree),
+            review.gate_summary(handoff, code, failing, tree) + gate.note_tokens(output),
             class_=None if code == 0 else "blocking",
         ),
         places.dirs,
