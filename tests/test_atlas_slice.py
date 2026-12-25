@@ -70,7 +70,7 @@ def test_a_handoff_slice_names_its_files_tests_and_importers(clone: Path) -> Non
     assert text.rstrip().splitlines()[-1].startswith("Complete: ")
     block = text.split("## kgme/session.py (seed)\n", 1)[1].split("\n## ", 1)[0]
     assert "tests/test_session.py" in block.split("tests: ", 1)[1].splitlines()[0]
-    assert "kgme/cli.py" in block.split("imported by: ", 1)[1].splitlines()[0]
+    assert "kgme/roles_run.py" in block.split("imported by: ", 1)[1].splitlines()[0]
 
 
 @pytest.mark.blocking
