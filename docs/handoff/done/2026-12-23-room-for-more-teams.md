@@ -5,7 +5,9 @@ created: 2026-12-23T02:00:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T15:14:55-08:00
+report: docs/audit/2026-12-25-one-file-per-command.md
 depends_on: [HANDOFF-0144]
 ---
 
