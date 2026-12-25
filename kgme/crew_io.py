@@ -36,8 +36,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 from kgme import (
@@ -57,6 +59,7 @@ from kgme import (
     workspace,
 )
 from kgme.adapters import read_adapter
+from kgme.gate import SCOPE_VARIABLE, full_gate, last_seconds
 from kgme.sync_git import run_git
 from kgme.workspace import Task, unit
 
@@ -67,6 +70,9 @@ PLANNER_TIMEOUT = 1800
 CHECK_TIMEOUT = 1800
 VENDOR_CLAUDE = "claude"
 VENDOR_CODEX = "codex"
+ROOM_POLL_SECONDS = 30.0
+JOIN_SECONDS = 0.5
+STOP_SECONDS = 30.0
 
 
 def vendor_of(model: str) -> str:
@@ -457,7 +463,8 @@ def run_task_trial(
             (where / "logs" / "scratch").mkdir(parents=True, exist_ok=True)
             (where / "logs" / "scratch" / "vendor").symlink_to(vendor, target_is_directory=True)
         linked = "vendor linked; " if vendor is not None else ""
-        env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+        dropped = ("VIRTUAL_ENV", SCOPE_VARIABLE)
+        env = {k: v for k, v in os.environ.items() if k not in dropped}
         tree = run_git(["rev-parse", "HEAD^{tree}"], where).stdout.strip()
         if gate is not None and review.same_tree(tree, gate[0]):
             check_green = True
@@ -543,11 +550,7 @@ def run_merge_gate(
         return [f"{r} (scanner: {ran})" if "scanner" in r else r for r in refusals], "", changed
     branch = workspace.integration_branch(task.handoff)
     message = f"crew: merge {task.name} into {branch} ({task.handoff})"
-    gate = None
-    if places is not None:
-        gate = review.green_gate(
-            review_io.read_handoff_events(unit(task.handoff, task.name), places.dirs)
-        )
+    gate = read_full_gate(task, places) if places is not None else None
     kept = scratch / f"trial-{task.name}.txt"
     check_ok, accepted, sha, line = run_task_trial(
         main, head, base, task.acceptance, message, gate, kept
@@ -562,6 +565,10 @@ def run_merge_gate(
         if "make check not repeated" in line:
             changed.insert(0, f"({line})")
     return refusals, sha if not refusals else "", changed
+
+
+def read_full_gate(task: Task, places: review_io.Places) -> tuple[str, int] | None:
+    return full_gate(review_io.read_handoff_events(unit(task.handoff, task.name), places.dirs))
 
 
 def read_power() -> crew_cost.Power | None:
@@ -709,6 +716,7 @@ def run_task_in_loop(
     template: str | None,
     stall: timedelta,
     reviewer: str | None = None,
+    stopping: threading.Event | None = None,
 ) -> dict:
     """Effect: one task through `kgme loop` on its unit, in its workspace, with its harness's
     adapter (amendment 6): the loop's intent under the crew's (F8), the builder's group in
@@ -722,6 +730,12 @@ def run_task_in_loop(
     record_name = workspace.workspace_name(task.handoff, task.name)
     codex = task.harness == "codex"
     reviewer = reviewer or (other_vendor_reviewer(VENDOR_CODEX, settings) if codex else "")
+
+    def supervise(_run: object) -> tuple[str, str]:
+        if stopping is not None and stopping.is_set():
+            return "halted", "the crew was stopped"
+        return run_codex_cycle(main, settings, places, task, ws, reviewer)
+
     loop.run_loop(
         [name],
         ws,
@@ -740,11 +754,115 @@ def run_task_in_loop(
         parent=parent,
         adapter=adapter,
         on_process=lambda proc: write_process(settings, main, record_name, proc),
-        after_exit=(lambda _run: run_codex_cycle(main, settings, places, task, ws, reviewer))
-        if codex
-        else None,
+        after_exit=supervise if codex else None,
     )
     return read_task_result(name, mark, places.dirs)
+
+
+@dataclasses.dataclass
+class Room:
+    crew_settings: dict
+    dirs: ledger.Dirs
+
+
+def read_free_memory() -> float | None:
+    try:
+        done = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return crew.parse_free_memory(done.stdout) if done.returncode == 0 else None
+
+
+def read_last_gate(room: Room) -> int | None:
+    found = last_seconds(ledger.read(room.dirs, stream="ledger"))
+    if found is None:
+        return None
+    seconds, at = found
+    window = timedelta(minutes=float(room.crew_settings["gate_window_minutes"]))
+    recent = datetime.fromisoformat(at) >= datetime.now().astimezone() - window
+    return seconds if recent else None
+
+
+def read_room_refusal(room: Room, starting: int) -> str:
+    limits = room.crew_settings
+    free = read_free_memory() if float(limits["min_free_gb"]) > 0 else None
+    seconds = read_last_gate(room) if int(limits["max_gate_seconds"]) > 0 else None
+    return crew.room_refusal(limits, starting, free, seconds)
+
+
+def run_admission(handoff: str, ready: list[Task], room: Room) -> tuple[list[Task], str]:
+    deadline = time.monotonic() + float(room.crew_settings["room_wait_minutes"]) * 60
+    said = ""
+    while True:
+        admitted: list[Task] = []
+        refused = ""
+        for task in ready:
+            refused = read_room_refusal(room, len(admitted))
+            if refused:
+                if not said:
+                    print(f"kgme crew {handoff}: task {task.name} waits: {refused}", flush=True)
+                said = refused
+                break
+            admitted.append(task)
+        left = deadline - time.monotonic()
+        if admitted or left <= 0:
+            return admitted, refused
+        time.sleep(min(ROOM_POLL_SECONDS, left))
+
+
+def run_builds(builds: list[Callable[[], dict]], stop: Callable[[list], None]) -> list[dict]:
+    if len(builds) == 1:
+        return [builds[0]()]
+    results: list[dict | None] = [None] * len(builds)
+    errors: list[BaseException] = []
+
+    def run_one(index: int) -> None:
+        try:
+            results[index] = builds[index]()
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [
+        threading.Thread(target=run_one, args=(index,), daemon=True) for index in range(len(builds))
+    ]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            while thread.is_alive():
+                thread.join(JOIN_SECONDS)
+    except KeyboardInterrupt:
+        stop(threads)
+        raise
+    if errors:
+        raise errors[0]
+    return [r for r in results if r is not None]
+
+
+def run_builds_stop(
+    settings: dict,
+    main: Path,
+    places: review_io.Places,
+    progress: crew_resume.Progress,
+    tasks: list[Task],
+    stopping: threading.Event,
+    threads: list[threading.Thread],
+) -> None:
+    stopping.set()
+    for task in tasks:
+        name = workspace.workspace_name(task.handoff, task.name)
+        record = workspace.read_record(settings, main, name)
+        if record is not None:
+            crew_resume_io.run_group_ended(record)
+    deadline = time.monotonic() + STOP_SECONDS
+    for thread in threads:
+        if thread.ident is not None:
+            thread.join(max(0.0, deadline - time.monotonic()))
+    for task in tasks:
+        if task.name != progress.task:
+            named = dataclasses.replace(progress, task=task.name)
+            crew_resume_io.write_children_closed(named, places)
+            print(f"kgme crew: task {task.name} stopped too; its workspace is left open")
 
 
 def run_crew(
@@ -878,13 +996,34 @@ def run_crew_steps(
     done, stopped = set(start.done), set(start.waiting)
     builders = crew_resume.done_builders(tasks, start)
     state["tasks"] += crew_resume.done_rows(tasks, start)
-    run_task = run_task or run_task_in_loop
+    stopping = threading.Event()
+    run_task = run_task or functools.partial(run_task_in_loop, stopping=stopping)
     merge_gate = merge_gate or functools.partial(run_merge_gate, places=places)
+    room = Room(crew_settings, places.dirs)
     while True:
         ready = crew.ready_tasks(tasks, done, stopped)[: int(crew_settings["parallel"])]
         if not ready:
             break
-        for task in ready:
+        progress.task, progress.step = "", "waiting for room"
+        admitted, refused = run_admission(handoff, ready, room)
+        if not admitted:
+            line = (
+                f"crew {handoff} stopped before task {ready[0].name}, wait exhausted: {refused}; "
+                "run it again to continue"
+            )
+            print(f"kgme {line}", file=sys.stderr)
+            state["status"] = f"stopped, no room for {ready[0].name}"
+            print(crew.screen(handoff, state))
+            ledger.append(
+                _event(
+                    handoff, run, "outcome", f"crew:{handoff}:{run}", intent, line,
+                    status="error", class_="blocking", ref=intent,
+                ),
+                places.dirs,
+            )  # fmt: skip
+            return 1
+        jobs = []
+        for task in admitted:
             progress.task, progress.step = task.name, "build"
             task = crew_resume.with_record(task, start)
             rebuilt = task.name not in start.gate
@@ -917,11 +1056,22 @@ def run_crew_steps(
                 ),
                 places.dirs,
             )
-            result = crew_resume.passed_result(start, task)
-            if result is None:
-                result = run_task(
-                    main, settings, places, task, ws, run, intent, arbiters, template, stall
-                )
+            jobs.append((task, ws, record))
+
+        def build(task: Task, ws: Path) -> dict:
+            return crew_resume.passed_result(start, task) or run_task(
+                main, settings, places, task, ws, run, intent, arbiters, template, stall
+            )
+
+        progress.task = jobs[0][0].name
+        results = run_builds(
+            [functools.partial(build, task, ws) for task, ws, _ in jobs],
+            functools.partial(
+                run_builds_stop, settings, main, places, progress, [t for t, _, _ in jobs], stopping
+            ),
+        )
+        for (task, _, record), result in zip(jobs, results, strict=True):
+            progress.task, progress.step = task.name, "build"
             row = {
                 "name": task.name,
                 "status": result["status"],
