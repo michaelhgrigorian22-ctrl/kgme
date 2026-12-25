@@ -35,6 +35,14 @@ INTEGRATION = "integration"
 PARALLEL_DEFAULT = 1
 MAX_WIDTH_DEFAULT = 3
 PLAN_CYCLES_DEFAULT = 6
+ROOM_DEFAULTS = {
+    "min_free_gb": 0,
+    "max_gate_seconds": 0,
+    "gate_window_minutes": 60,
+    "room_wait_minutes": 60,
+}
+PAGE_SIZE = re.compile(r"page size of (\d+) bytes")
+PAGES = re.compile(r"^Pages (?P<name>free|inactive|speculative):\s+(?P<count>\d+)\.", re.M)
 
 
 @dataclass(frozen=True)
@@ -62,6 +70,8 @@ def read_crew(settings: dict) -> dict:
     # two independent tasks at width 1); it is never below `parallel`
     crew.setdefault("max_width", max(MAX_WIDTH_DEFAULT, int(crew["parallel"])))
     crew.setdefault("max_plan_cycles", PLAN_CYCLES_DEFAULT)
+    for key, value in ROOM_DEFAULTS.items():
+        crew.setdefault(key, value)
     crew.setdefault("harness", "claude")
     crew.setdefault("model", settings.get("models", {}).get("builder", ""))
     return crew
@@ -331,6 +341,26 @@ def ready_tasks(tasks: list[Task], done: set[str], stopped: set[str]) -> list[Ta
         if all(before in done for before in task.after):
             ready.append(task)
     return ready
+
+
+def parse_free_memory(text: str) -> float | None:
+    size = PAGE_SIZE.search(text)
+    pages = {m["name"]: int(m["count"]) for m in PAGES.finditer(text)}
+    if not size or len(pages) != 3:
+        return None
+    return sum(pages.values()) * int(size[1]) / 2**30
+
+
+def room_refusal(crew: dict, starting: int, free_gb: float | None, gate_seconds: int | None) -> str:
+    floor = float(crew["min_free_gb"]) * (starting + 1)
+    if floor > 0 and free_gb is None:
+        return "free memory could not be read"
+    if floor > 0 and free_gb is not None and free_gb < floor:
+        return f"{free_gb:.1f} GB of memory free, under the {floor:.1f} GB limit"
+    longest = int(crew["max_gate_seconds"])
+    if longest > 0 and gate_seconds is not None and gate_seconds > longest:
+        return f"the last gate took {gate_seconds}s, over the {longest}s limit"
+    return ""
 
 
 def integration_order(tasks: list[Task]) -> list[str]:
