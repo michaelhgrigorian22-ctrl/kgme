@@ -5,7 +5,9 @@ created: 2026-12-23T01:48:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-23T04:20:35-08:00
+report: docs/audit/2026-12-23-land-without-a-paste.md
 depends_on: [HANDOFF-0142]
 ---
 
