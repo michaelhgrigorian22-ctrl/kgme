@@ -44,6 +44,10 @@ TEXT_FIELDS = ("option", "reason")
 ARBITER_REPLY = re.compile(r"\{[^{}]*\"class\"[^{}]*\}", re.S)
 # the whole diff goes to the arbiters; one too large for a brief is refused, never cut (F9)
 DIFF_IN_BRIEF_CHARS = 400_000
+SECOND_DISPOSITIONS = (
+    "None. This diff already has a PASS, and this is an independent second review by another "
+    "model: judge the whole diff. Finding ids already ruled on, never to be reused: "
+)
 RECLASSIFY = (
     "Your review below left these findings without an ADR-016 class: $IDS. Reply with the same "
     "Findings table, every row carrying blocking, transient, cosmetic, or advisory, and change "
@@ -145,6 +149,7 @@ def run_cycle(
     backoff: tuple[int, ...] = DEFAULT_BACKOFF_SECONDS,
     rulings_seen: tuple[str, ...] | None = None,
     contract: str = "",
+    second: bool = False,
 ) -> int:
     """One cycle. Returns the exit code; prints the verdict line (on a BLOCK followed by the
     audit's findings table, HANDOFF-0103), then the escalation packet on a halt.
@@ -161,6 +166,13 @@ def run_cycle(
         print(f"kgme review: {handoff} is halted ({state.reason}); record an override first")
         return 3
     cycle = state.cycles + 1
+    if second:
+        refused = review.second_refusal(history, review_io.sha256_text(patch_text), model)
+        if refused:
+            print(f"kgme review: {refused}")
+            return 2
+        ruled = ", ".join(sorted(state.rulings)) or "none"
+        dispositions = dispositions if dispositions.strip() else SECOND_DISPOSITIONS + ruled
     if cycle > 1 and not dispositions.strip():
         print(
             f"kgme review: cycle {cycle} needs --dispositions, "
@@ -213,8 +225,8 @@ def run_cycle(
             handoff,
             key,
             parent,
-            f"review:{handoff} cycle {cycle} sha={sha[:16]} reviewer={model} "
-            f"ruled={','.join(known) or '-'}",
+            f"review:{handoff} cycle {cycle} sha={sha[:16]} reviewer={model}"
+            f"{review.SECOND_TOKEN if second else ''} ruled={','.join(known) or '-'}",
         ),
         places.dirs,
     )

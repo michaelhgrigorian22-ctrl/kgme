@@ -1,8 +1,9 @@
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from kgme import cli, commit_io, ledger, paths
+from kgme import cli, commit_io, events, land, ledger, paths, yes
 from tests.committools import (
     ACCEPTED_ADR,
     PROPOSAL,
@@ -225,6 +226,146 @@ def test_a_proposed_adr_still_commits(repo, capsys) -> None:
     code, out = run(repo, capsys, "-m", "adr: propose a seed", ADOPTABLE)
     assert (code, out.splitlines()[0]) == (0, "PASS"), out
     assert git(repo, "show", "--name-only", "--format=", "HEAD") == ADOPTABLE
+
+
+DONE = "docs/handoff/done/2026-12-13-toy.md"
+
+
+def record(repo: Path, kind: str, actor: str, job: str, summary: str) -> None:
+    event = events.make_event(
+        source="kgme", actor=actor, kind=kind, job=job, key=job, summary=summary
+    )
+    ledger.append(event, ledger.read_base_dirs(SETTINGS, repo))
+
+
+def said_yes(
+    repo: Path, act: str = "accept", target: str = "ADR-002", at: datetime | None = None
+) -> None:
+    said = at or datetime.now().astimezone() + timedelta(hours=1)
+    stamp = said.isoformat(timespec="seconds")
+    summary = yes.summary_of(act, target, "default/1", stamp, "yes")
+    record(repo, "approval", yes.ACTOR, yes.key_for(act, target), summary)
+
+
+def said_yes_before_the_commit(repo: Path) -> None:
+    said_yes(repo, at=datetime.now().astimezone() - timedelta(hours=1))
+
+
+def said_yes_with_no_time(repo: Path) -> None:
+    record(repo, "approval", yes.ACTOR, yes.key_for("accept", "ADR-002"), "yes")
+
+
+def applied_by(repo: Path, title: str = "(applies ADR-002)", land_it: bool = True) -> None:
+    closing = f"status: done\ncompleted: 2026-12-13T11:00:00-08:00\nreport: {ACCEPTED_ADR}"
+    text = proposal("HANDOFF-0900", "michou").replace("status: proposed", closing)
+    write(repo, DONE, text.replace("# Proposal", f"# Proposal 0900: a toy {title}"))
+    git(repo, "add", "--", DONE)
+    git(repo, "commit", "--quiet", "--message", "test: a done handoff")
+    git(repo, "push", "--quiet")
+    if land_it:
+        words = land.merged_note("a" * 40, "crew/x")
+        record(repo, "note", land.ACTOR, "land:HANDOFF-0900", words)
+
+
+def undone(repo: Path) -> None:
+    applied_by(repo)
+    record(repo, "note", land.ACTOR, "land:HANDOFF-0900", land.undone_note("a" * 40, "b" * 40))
+
+
+ACCEPTING = {
+    "a yes": (said_yes, 0),
+    "a landed handoff": (applied_by, 0),
+    "a landed handoff that names two": (
+        lambda r: applied_by(r, "(applies ADR-036 and ADR-002 §1)"), 0),
+    "nothing": (lambda r: None, 1),
+    "a yes older than the text": (said_yes_before_the_commit, 1),
+    "a yes with no time": (said_yes_with_no_time, 1),
+    "a yes for another": (lambda r: said_yes(r, target="ADR-003"), 1),
+    "a yes to another act": (lambda r: said_yes(r, act="land"), 1),
+    "a handoff not landed": (lambda r: applied_by(r, land_it=False), 1),
+    "a handoff undone": (undone, 1),
+    "a handoff that applies another": (lambda r: applied_by(r, "(applies ADR-003)"), 1),
+    "a handoff that only mentions it": (lambda r: applied_by(r, "after ADR-002"), 1),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", sorted(ACCEPTING))
+def test_an_adr_is_accepted_on_his_yes_or_with_the_handoff_that_applies_it(
+    repo: Path, capsys, case: str
+) -> None:
+    arrange, expected = ACCEPTING[case]
+    committed_then(ADOPTABLE, adr("proposed", "002"), adr("accepted", "002"))(repo)
+    arrange(repo)
+    before = snapshot(repo)
+    code, out = run(repo, capsys, "-m", "adr: accept ADR-002", ADOPTABLE)
+    assert code == expected, out
+    if expected:
+        assert any(line.startswith("(e)") for line in out.splitlines()), out
+        assert snapshot(repo) == before
+    else:
+        assert "status: accepted" in git(repo, "show", f"HEAD:{ADOPTABLE}")
+
+
+NOON = datetime.fromisoformat("2026-12-13T12:00:00-08:00")
+
+
+def commit_at(repo: Path, monkeypatch: pytest.MonkeyPatch, hours: int, *args: str) -> None:
+    with monkeypatch.context() as patched:
+        patched.setenv("GIT_COMMITTER_DATE", (NOON + timedelta(hours=hours)).isoformat())
+        git(repo, *args)
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_an_edit_after_his_yes_needs_a_new_yes(
+    repo: Path, capsys, monkeypatch: pytest.MonkeyPatch, merged: bool
+) -> None:
+    edited = adr("proposed", "002") + "\nanother decision\n"
+    write(repo, ADOPTABLE, adr("proposed", "002"))
+    git(repo, "add", "--", ADOPTABLE)
+    commit_at(repo, monkeypatch, 0, "commit", "--quiet", "-m", "test: a proposal")
+    if merged:
+        git(repo, "checkout", "--quiet", "-b", "side")
+    write(repo, ADOPTABLE, edited)
+    git(repo, "add", "--", ADOPTABLE)
+    commit_at(repo, monkeypatch, 1 if merged else 3, "commit", "--quiet", "-m", "test: an edit")
+    if merged:
+        git(repo, "checkout", "--quiet", "main")
+        merge = ("merge", "--quiet", "--no-ff", "-m", "test: merge", "side")
+        commit_at(repo, monkeypatch, 3, *merge)
+    git(repo, "push", "--quiet", "origin", "main")
+    write(repo, ADOPTABLE, edited.replace("status: proposed", "status: accepted"))
+    for hours, expected in ((2, 1), (3, 1), (4, 0)):
+        said_yes(repo, at=NOON + timedelta(hours=hours))
+        code, out = run(repo, capsys, "--check", ADOPTABLE)
+        assert code == expected, out
+
+
+@pytest.mark.parametrize("first", [None, adr("proposed", "002")])
+def test_an_acceptance_changes_the_status_line_of_a_committed_proposal_and_nothing_else(
+    repo: Path, capsys, first: str | None
+) -> None:
+    edited = adr("accepted", "002") + "\nanother decision\n"
+    if first is None:
+        write(repo, ADOPTABLE, adr("accepted", "002"))
+    else:
+        committed_then(ADOPTABLE, first, edited)(repo)
+    said_yes(repo)
+    before = snapshot(repo)
+    code, out = run(repo, capsys, "-m", "adr: accept ADR-002", ADOPTABLE)
+    assert code == 1, out
+    assert "commit it as proposed first" in out
+    assert snapshot(repo) == before
+
+
+def test_a_yes_never_edits_an_accepted_adr_or_gives_another_status(repo: Path, capsys) -> None:
+    said_yes(repo, target="ADR-001")
+    said_yes(repo)
+    write(repo, ACCEPTED_ADR, adr("accepted") + "\nan edit\n")
+    assert run(repo, capsys, "--check", ACCEPTED_ADR)[0] == 1
+    write(repo, ADOPTABLE, adr("superseded", "002"))
+    assert run(repo, capsys, "--check", ADOPTABLE)[0] == 1
+    write(repo, "docs/adr/ADR-003-new.md", adr("accepted", "002"))
+    assert run(repo, capsys, "--check", "docs/adr/ADR-003-new.md")[0] == 1
 
 
 def raise_after_the_commit(*_args, **_kwargs):

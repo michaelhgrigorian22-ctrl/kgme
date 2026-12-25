@@ -47,6 +47,10 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["fence"]:
         return run_fence(argv[1:])
+    if argv[:1] == ["yes"]:
+        return run_yes(argv[1:])
+    if argv[:2] == ["land", "undo"]:
+        return run_land_undo(argv[2:])
     if argv[:1] == ["commit"]:
         return run_commit(argv[1:])
     if argv[:1] == ["status"]:
@@ -257,6 +261,13 @@ def run_review(args: argparse.Namespace) -> int:
         return 2
     # the settled rulings this cycle knew before its gate, named in its intent (cycle 2 F8)
     seen = review.loop_state(review_io.read_handoff_events(args.handoff, places.dirs)).rulings
+    model = args.reviewer or settings["models"]["reviewer"]
+    if args.second:
+        known = review_io.read_handoff_events(args.handoff, places.dirs)
+        refused = review.second_refusal(known, review_io.sha256_text(patch), model)
+        if refused:
+            print(f"kgme review: {refused}", file=sys.stderr)
+            return 2
     if not args.skip_check and not args.dry_run:
         code, output, tree = review_io.run_make_check(places.tree, since=started)
         if code != 0:
@@ -264,11 +275,11 @@ def run_review(args: argparse.Namespace) -> int:
             print("kgme review: make check failed; a red gate is not reviewed", file=sys.stderr)
             return review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
         review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
-    model = args.reviewer or settings["models"]["reviewer"]
     dispositions = review_io.read_text(Path(args.dispositions)) if args.dispositions else ""
     return review_run.run_cycle(
         args.handoff, model, dispositions, patch, places, args.dry_run, arbiter=arbiter,
         rulings_seen=tuple(sorted(seen)), contract=read_task_contract(args.handoff, settings),
+        second=args.second,
     )  # fmt: skip
 
 
@@ -492,6 +503,24 @@ def run_fence(argv: list[str]) -> int:
 
     args = build_fence_parser().parse_args(argv)
     return hermes_fence_install.run_fence(args.action, getattr(args, "profile", None))
+
+
+def run_yes(argv: list[str]) -> int:
+    from kgme import config, paths, yes_io
+    from kgme.cli_parser import build_yes_parser
+
+    args = build_yes_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return yes_io.run_yes(base, config.read_config(), args.act, args.id, args.words)
+
+
+def run_land_undo(argv: list[str]) -> int:
+    from kgme import config, land_undo, paths
+    from kgme.cli_parser import build_undo_parser
+
+    args = build_undo_parser().parse_args(argv)
+    base = Path(args.base).resolve() if args.base else paths.root()
+    return land_undo.run_undo(base, config.read_config(), args.handoff)
 
 
 def run_commit(argv: list[str]) -> int:

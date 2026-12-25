@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from kgme import events, land, land_io, ledger, merge_rules, review, review_io, workspace
+from kgme import events, land, land_io, ledger, merge_rules, paths, review, review_io, workspace
 from kgme.cli_parser import build_land_parser
 
 pytestmark = pytest.mark.blocking
@@ -74,6 +74,7 @@ def fx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fixture:
     for name, value in GIT_ENV.items():
         monkeypatch.setenv(name, value)
     origin, main = tmp_path / "origin.git", tmp_path / "brain"
+    monkeypatch.setattr(paths, "root", lambda: main)
     git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(origin))
     main.mkdir()
     write(main, ".gitignore", "logs/scratch/\nlogs/trace/\n")
@@ -171,7 +172,7 @@ def test_red_check_commits_nothing_and_leaves_the_tree_clean(fx: Fixture, capsys
     assert fx.tree.exists()
 
 
-def test_a_diff_touching_kgme_toml_stops_at_the_approve_line(fx: Fixture, capsys) -> None:
+def test_a_diff_touching_kgme_toml_waits_for_a_second_pass(fx: Fixture, capsys) -> None:
     build(fx, "kgme.toml", "[paths]\nvault = 'x'\n")
     head = git(fx.main, "rev-parse", BRANCH)
     before = state(fx)
@@ -235,12 +236,13 @@ def test_a_commit_no_review_covers_is_refused(fx: Fixture, capsys) -> None:
 
 @pytest.mark.parametrize(
     "rel",
-    ["kgme.toml", "CLAUDE.md", "AGENTS.md", "docs/charter.md", "docs/adr/ADR-099-x.md",
+    ["kgme.toml", "CLAUDE.md", "AGENTS.md", "docs/charter.md",
      "control/hooks/x.sh", "kgme/hooks/guard.py", "kgme/hermes_fence_policy.py",
-     "kgme/approve.py", "kgme/land.py", "kgme/land_io.py", "kgme/handoff_open.py", "Kgme.TOML"],
+     "kgme/approve.py", "kgme/land.py", "kgme/land_io.py", "kgme/land_undo.py", "kgme/yes.py",
+     "kgme/yes_io.py", "kgme/handoff_open.py", "kgme/review.py", "Kgme.TOML"],
 )  # fmt: skip
 def test_the_protected_set(rel: str) -> None:
-    assert land.protected([rel, "kgme/tool.py"]) == [rel]
+    assert land.protected([rel, "kgme/tool.py", "docs/adr/ADR-099-x.md"]) == [rel]
 
 
 def test_the_check_is_make_check_and_no_flag_changes_it() -> None:

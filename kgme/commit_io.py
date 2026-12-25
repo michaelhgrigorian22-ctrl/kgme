@@ -5,9 +5,21 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
-from kgme import commit, conductor, events, frontmatter, ledger, paths, review_io, sync_git
+from kgme import (
+    commit,
+    conductor,
+    events,
+    frontmatter,
+    land,
+    ledger,
+    paths,
+    review_io,
+    sync_git,
+    yes,
+)
 from kgme.sync_git import run_git
 from kgme.ulid import new_ulid
 
@@ -87,6 +99,7 @@ def read_entry(repo: Path, rel: str) -> commit.Entry:
     return commit.Entry(
         rel, in_head, exists, is_dir, changed, committed, working, digest,
         breaks=commit.line_breaks(text), committed_breaks=commit.line_breaks(head_text),
+        status_only=in_head and text == commit.accepted_text(head_text),
     )  # fmt: skip
 
 
@@ -137,8 +150,40 @@ def read_operation(repo: Path) -> str:
     return ""
 
 
-def read_facts(repo: Path, rels: list[str], message: str | None) -> tuple[commit.Facts, list[str]]:
-    entries = tuple(read_entry(repo, rel) for rel in rels)
+def read_done_text(repo: Path, settings: dict, handoff: str) -> str:
+    folder = paths.handoff_dir(settings, repo)
+    found = review_io.read_handoff_path(folder, handoff)
+    if found is None or found.parent != folder / "done":
+        return ""
+    rel = found.relative_to(repo).as_posix()
+    if run_git(["cat-file", "-e", f"HEAD:{rel}"], repo, check=False).returncode != 0:
+        return ""
+    return read_committed_text(repo, rel)
+
+
+def read_answered(repo: Path, rel: str, event: dict | None) -> bool:
+    said = yes.said_at(event) if event else None
+    log = ["--literal-pathspecs", "log", "-1", "--first-parent", "--format=%ct", "--", rel]
+    touched = yes.instant_of(run_git(log, repo).stdout.strip())
+    return said is not None and touched is not None and said > touched
+
+
+def read_acceptable(repo: Path, settings: dict, entry: commit.Entry) -> commit.Entry:
+    adr = commit.accepting(entry) if entry.path.startswith(commit.ADR_DIR) else ""
+    if not adr:
+        return entry
+    recorded = ledger.read(ledger.read_base_dirs(settings, repo), stream="ledger")
+    clear = read_answered(repo, entry.path, yes.on_record(recorded, "accept", adr)) or any(
+        commit.applies(read_done_text(repo, settings, handoff), adr)
+        for handoff in {landing.handoff for landing in land.standing(recorded)}
+    )
+    return replace(entry, acceptable=clear)
+
+
+def read_facts(
+    repo: Path, settings: dict, rels: list[str], message: str | None
+) -> tuple[commit.Facts, list[str]]:
+    entries = tuple(read_acceptable(repo, settings, read_entry(repo, rel)) for rel in rels)
     code, lines = read_lint(repo)
     facts = commit.Facts(
         entries=entries,
@@ -238,7 +283,7 @@ def run_commit(
     intent_id = ledger.append(intent, dirs)
     landed = None
     try:
-        facts, lines = read_facts(repo, rels, message)
+        facts, lines = read_facts(repo, settings, rels, message)
         failed = commit.check(facts)
         if not failed and message is not None:
             write_commit(repo, rels, message)
