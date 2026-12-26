@@ -18,7 +18,7 @@ CODE = "kgme/tool.py"
 CLEAN = "VALUE = 1\n"
 SHELL = "import subprocess\n\n\ndef go(argv):\n    subprocess.run(argv, shell=True, timeout=9)\n"
 FOUND = f"{CODE}:5: unsafe-call: go: runs a shell"
-ROUTES = ("claude-fable-5-2", "gpt-6-astra", "nous:z-ai/glm-5.3")
+ROUTES = ("claude-fable-5-2", "gpt-6-astra", "nous:acme/frontier-9")
 
 
 def staged(fx: toy.Fixture, files: dict[str, str]) -> str:
