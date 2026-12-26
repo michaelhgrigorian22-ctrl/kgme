@@ -31,7 +31,7 @@ def write(root: Path, rel: str, text: str) -> None:
     (root / rel).write_text(text)
 
 
-def run_plain(where, mains, settings, red, denied) -> tuple[int, str]:
+def run_plain(where, mains, settings, red, denied, opened=()) -> tuple[int, str]:
     done = subprocess.run(
         cheap.read_red_argv(red), cwd=where, capture_output=True, text=True, timeout=60
     )
