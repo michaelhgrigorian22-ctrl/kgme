@@ -101,6 +101,32 @@ def test_the_builder_is_never_the_second_reviewer(fx: toy.Fixture, capsys) -> No
     assert code == 3, out
 
 
+DECIDES_GREEN = (
+    "kgme/gate.py", "kgme/gate_run.py", "kgme/review_run.py", "kgme/review_io.py", "Makefile",
+    "kgme/nous_review.py", "kgme/nous_send.py", "kgme/review_trial.py", "kgme/checks/change.py",
+    "kgme/checks/new/deep.py",
+)  # fmt: skip
+
+
+def test_the_code_that_decides_green_is_protected() -> None:
+    assert land.protected(list(DECIDES_GREEN)) == sorted(DECIDES_GREEN)
+    assert land.protected(["kgme/checks.py", "kgme/gate_notes.py", "docs/Makefile"]) == []
+
+
+@pytest.mark.parametrize("rel", ["kgme/gate.py", "kgme/checks/change.py"])
+def test_a_branch_that_touches_the_gate_waits_for_a_second_pass(
+    fx: toy.Fixture, capsys, rel: str
+) -> None:
+    toy.build(fx, rel, "LIMIT = 1\n")
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 3 and rel in out, out
+    assert toy.state(fx) == before
+    second(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 0, out
+
+
 def test_two_passes_from_two_models_land_and_write_the_sheet(fx: toy.Fixture, capsys) -> None:
     seed(fx, {GUARD: "LIMIT = 1\nALLOWED = ('a', 'b')\n", "kgme.toml": TOML})
     toy.build(fx, GUARD, "LIMIT = 2\nALLOWED = ('a', 'c')\n")
