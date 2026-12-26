@@ -208,6 +208,29 @@ def test_an_interrupt_stops_every_build(monkeypatch) -> None:
     assert stopped == [2]
 
 
+def test_an_interrupt_while_a_build_starts_stops_every_build(monkeypatch) -> None:
+    def interrupted(thread: threading.Thread) -> None:
+        lock = threading.Lock()
+        with lock:
+            lock.release()
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(threading.Thread, "start", interrupted)
+    stopped = []
+    with pytest.raises(KeyboardInterrupt):
+        crew_io.run_builds([dict, dict], lambda threads: stopped.append(len(threads)))
+    assert stopped == [2]
+
+
+def test_a_build_that_cannot_start_is_no_interrupt(monkeypatch) -> None:
+    def refused(thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refused)
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        crew_io.run_builds([dict, dict], lambda threads: pytest.fail("no one interrupted"))
+
+
 def test_a_codex_task_gets_no_supervisor_turn_once_the_crew_stops(tmp_path, monkeypatch) -> None:
     made = write_crew(tmp_path, monkeypatch, "W8")
     h, main, settings, places = made
