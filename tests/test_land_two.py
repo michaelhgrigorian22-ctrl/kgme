@@ -387,3 +387,81 @@ def test_the_command_line_refuses_a_second_review_before_its_gate(
     assert "has none" in capsys.readouterr().err
     assert isinstance(cli.build_parser().parse_args(named), argparse.Namespace)
     assert land_io.PROTECTED == 3
+
+
+OPEN_WEIGHT = (
+    "deepseek-v4.1-flash:cloud", "nous:deepseek/deepseek-v9", "nous:z-ai/glm-5.3", "GLM-5",
+    "NOUS:Qwen/Qwen4-Max:free", "openrouter:moonshotai/Kimi-K3", "minimax/MiniMax-M3", "Deep_Seek",
+    "nous:meta-llama/Llama-4-70b", "mistral-large-3", "nous:mistralai/mixtral-8x22b",
+    "nous:nousresearch/hermes-4-405b", "google/gemma3:27b", "openai/gpt-oss-120b", "gpt_oss:20b",
+    "nvidia/nemotron-4", "microsoft/phi4",
+)  # fmt: skip
+CLOSED_MODELS = (
+    REVIEWER, OTHER, BUILDER, "nous:anthropic/claude-opus-5.5", "", "openai/gpt-6.3-astra",
+    "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "acme/philosopher-2",
+    "acme/dolphin-3",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("name", OPEN_WEIGHT)
+def test_an_open_weight_model_is_known_by_any_spelling(name: str) -> None:
+    assert review.is_open_weight(name)
+
+
+@pytest.mark.parametrize("name", CLOSED_MODELS)
+def test_other_models_are_not_open_weight(name: str) -> None:
+    assert not review.is_open_weight(name)
+
+
+@pytest.mark.parametrize("name", OPEN_WEIGHT)
+def test_the_pass_of_an_open_weight_model_lands_nothing(fx: toy.Fixture, capsys, name: str) -> None:
+    toy.build(fx, "kgme/tool.py", "VALUE = 1\n", reviewer=name)
+    before = toy.state(fx)
+    code, out = toy.land_now(fx, capsys)
+    assert code == 2 and "open-weight" in out, out
+    assert toy.state(fx) == before
+
+
+def test_an_open_weight_model_is_no_second_pass(fx: toy.Fixture, capsys) -> None:
+    toy.build(fx, GUARD, "LIMIT = 1\n")
+    second(fx, "nous:z-ai/glm-5.3")
+    code, out = toy.land_now(fx, capsys)
+    assert code == 3, out
+
+
+@pytest.mark.parametrize("name", OPEN_WEIGHT)
+@pytest.mark.parametrize("more", [[], ["--second"], ["--dry-run"]])
+@pytest.mark.parametrize("configured", [False, True])
+def test_the_review_command_refuses_an_open_weight_model_before_any_gate_or_send(
+    fx: toy.Fixture, capsys, monkeypatch, name: str, more: list, configured: bool
+) -> None:
+    listed = [name, name.partition(":")[2]]
+    models = {"reviewer": name if configured else OTHER, "arbiter": "a", "nous_reviewers": listed}
+    settings = {**fx.settings, "models": models, "providers": {"nous": "code"}}
+    toy.write(fx.main, "x.patch", "+x\n")
+    monkeypatch.setattr(config, "read_config", lambda *a, **k: settings)
+    monkeypatch.setattr(review_run, "read_places", lambda *a, **k: places_for(fx))
+    monkeypatch.setattr(cli, "read_reviewer_refusal", lambda *a: None)
+    monkeypatch.setattr(review_io, "run_make_check", lambda *a, **k: pytest.fail("a gate ran"))
+    monkeypatch.setattr(review_run, "run_cycle", lambda *a, **k: pytest.fail("a review ran"))
+    chosen = [] if configured else ["--reviewer", name]
+    named = ["review", "--handoff", HANDOFF, "--patch", str(fx.main / "x.patch"), *chosen, *more]
+    assert cli.main(named) == 2
+    assert "open-weight" in capsys.readouterr().err
+    assert review_io.read_handoff_events(HANDOFF, toy.dirs(fx)) == []
+
+
+def test_the_trial_command_still_takes_an_open_weight_model(
+    fx: toy.Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kgme.commands import review_trial
+
+    asked = []
+    monkeypatch.setattr(review_trial, "run_named", lambda *a: asked.append(a) or 0)
+    assert cli.main(["review", "trial", "--reviewer", OPEN_WEIGHT[2], "--cases", "x.toml"]) == 0
+    assert asked == [(OPEN_WEIGHT[2], "x.toml")]
+
+
+def test_the_worker_lane_and_its_review_are_protected() -> None:
+    added = ["kgme/cheap.py", "kgme/commands/review.py", "kgme/crew_io.py", "kgme/worker_lane.py"]
+    assert land.protected(added) == added
