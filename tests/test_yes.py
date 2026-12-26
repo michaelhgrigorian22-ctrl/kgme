@@ -41,7 +41,7 @@ def say(
     content: str,
     *,
     role: str = "user",
-    source: str = "telegram",
+    source: str = "gui",
     hours: float = 1,
     kind: str | None = None,
     summary: int | None = None,
@@ -226,7 +226,7 @@ def test_the_databases_are_unchanged_by_a_read(home: Path) -> None:
     writer.execute("PRAGMA journal_mode=WAL")
     stamp = (NOW - timedelta(minutes=5)).timestamp()
     writer.execute(
-        "INSERT INTO messages VALUES (90, 'telegram', 'user', 'yes land it', ?, NULL, NULL)",
+        "INSERT INTO messages VALUES (90, 'gui', 'user', 'yes land it', ?, NULL, NULL)",
         (stamp,),
     )
     writer.commit()

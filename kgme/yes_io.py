@@ -12,8 +12,9 @@ REFUSED = 2
 BUSY_SECONDS = 5
 HERMES = ".hermes"
 DATABASE = "state.db"
+SENDER = ("user_id", "chat_id", "chat_type")
 SELECT = (
-    "SELECT m.id, m.content, m.timestamp, m.display_kind, m._compressed_summary "
+    "SELECT m.id, m.content, m.timestamp, m.display_kind, m._compressed_summary, s.source, {} "
     "FROM messages m JOIN sessions s ON s.id = m.session_id "
     f"WHERE m.role = 'user' AND s.source IN ({', '.join('?' * len(yes.HIS_SOURCES))}) "
     "AND (typeof(m.timestamp) = 'text' OR m.timestamp >= ?)"
@@ -40,10 +41,15 @@ def read_connection(path: Path) -> sqlite3.Connection:
     return db
 
 
-def read_messages(name: str, path: Path, since: datetime) -> list[yes.Message]:
+def read_select(db: sqlite3.Connection) -> str:
+    held = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+    return SELECT.format(", ".join(f"s.{name}" if name in held else "NULL" for name in SENDER))
+
+
+def read_messages(name: str, path: Path, since: datetime, his: str = "") -> list[yes.Message]:
     db = read_connection(path)
     try:
-        rows = db.execute(SELECT, (*yes.HIS_SOURCES, since.timestamp())).fetchall()
+        rows = db.execute(read_select(db), (*yes.HIS_SOURCES, since.timestamp())).fetchall()
     finally:
         db.close()
     return [
@@ -53,8 +59,9 @@ def read_messages(name: str, path: Path, since: datetime) -> list[yes.Message]:
             content=content if isinstance(content, str) else "",
             at=yes.instant_of(stamp),
             generated=bool(kind) or bool(summary),
+            doubt=yes.sender_doubt(*sent, his),
         )
-        for number, content, stamp, kind, summary in rows
+        for number, content, stamp, kind, summary, *sent in rows
     ]
 
 
@@ -64,7 +71,7 @@ def read_marker(environ: Mapping[str, str]) -> str:
 
 
 def read_answer(
-    home: Path, words: str, since: datetime, now: datetime
+    home: Path, words: str, since: datetime, now: datetime, his: str = ""
 ) -> tuple[yes.Message | None, str]:
     databases = read_databases(home)
     if not databases:
@@ -72,14 +79,16 @@ def read_answer(
     messages, unread = [], []
     for name, path in databases:
         try:
-            messages += read_messages(name, path, since)
+            messages += read_messages(name, path, since, his)
         except (sqlite3.Error, OSError):
             unread.append(name)
     found = yes.newest(messages, words, since, now)
     if found is not None:
         return found, ""
     failed = f"; could not read: {', '.join(unread)}" if unread else ""
-    return None, f"no message of his since {since:%Y-%m-%d %H:%M} holds that quote{failed}"
+    doubt = yes.doubt_on(messages, words, since, now)
+    seen = f"; one on Telegram does, but {doubt}" if doubt else ""
+    return None, f"no message of his since {since:%Y-%m-%d %H:%M} holds that quote{seen}{failed}"
 
 
 def read_since(dirs: ledger.Dirs, act: str, target: str, now: datetime) -> datetime:
@@ -126,7 +135,8 @@ def run_yes(
         return refuse(malformed)
     now = now or datetime.now().astimezone()
     since = read_since(dirs, act, target, now)
-    found, why = read_answer(home or read_home(), words, since, now)
+    his = yes.telegram_user(settings)
+    found, why = read_answer(home or read_home(), words, since, now, his)
     if found is None:
         return refuse(why)
     where = f"{found.where}/{found.id}"

@@ -20,7 +20,15 @@ ACTS = {
     "override": UNIT_ID,
     "remove": NAME,
 }
-HIS_SOURCES = ("local", "gui", "telegram")
+OWN_SOURCES = ("local", "gui")
+TELEGRAM = "telegram"
+HIS_SOURCES = (*OWN_SOURCES, TELEGRAM)
+DIRECT = "dm"
+PLAIN_ID = re.compile(r"[1-9][0-9]{0,19}")
+NO_USER = "no plain id is given for him ([yes] telegram_user)"
+NO_SENDER = "its database does not say who sent it and where"
+NOT_DIRECT = "it is not from a direct chat"
+NOT_HIM = "it is not from his own id in his own chat"
 WINDOW = timedelta(hours=24)
 SKEW = timedelta(minutes=2)
 MIN_CHARS = 2
@@ -41,6 +49,27 @@ class Message:
     content: str
     at: datetime | None
     generated: bool
+    doubt: str = ""
+
+
+def telegram_user(settings: dict) -> str:
+    table = settings.get(JOB)
+    value = table.get("telegram_user") if isinstance(table, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        return ""
+    return str(value) if PLAIN_ID.fullmatch(str(value)) else ""
+
+
+def sender_doubt(source: object, user: object, chat: object, chat_type: object, his: str) -> str:
+    if source in OWN_SOURCES:
+        return ""
+    if not his:
+        return NO_USER
+    if not user or not chat or not chat_type:
+        return NO_SENDER
+    if chat_type != DIRECT:
+        return NOT_DIRECT
+    return "" if str(user) == his and str(chat) == his else NOT_HIM
 
 
 def normal(text: str) -> str:
@@ -108,6 +137,10 @@ def holds(part: str, words: str) -> bool:
 
 
 def is_his(message: Message, words: str, since: datetime, now: datetime) -> bool:
+    return not message.doubt and quotes(message, words, since, now)
+
+
+def quotes(message: Message, words: str, since: datetime, now: datetime) -> bool:
     if message.generated or message.at is None:
         return False
     if not since <= message.at <= now + SKEW:
@@ -118,6 +151,11 @@ def is_his(message: Message, words: str, since: datetime, now: datetime) -> bool
 def newest(messages: list[Message], words: str, since: datetime, now: datetime) -> Message | None:
     found = [m for m in messages if is_his(m, words, since, now)]
     return max(found, key=lambda m: m.at or now) if found else None
+
+
+def doubt_on(messages: list[Message], words: str, since: datetime, now: datetime) -> str:
+    found = [m for m in messages if m.doubt and quotes(m, words, since, now)]
+    return max(found, key=lambda m: m.at or now).doubt if found else ""
 
 
 def key_for(act: str, target: str) -> str:
