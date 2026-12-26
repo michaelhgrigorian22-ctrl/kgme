@@ -5,27 +5,23 @@ status: final
 handoff: HANDOFF-0166
 author: claude-code
 source: inferred
-sources: ["HANDOFF-0166", "AUDIT-0453", "AUDIT-0459", "AUDIT-0461", "ADR-034", "kgme/checks/comments.py", "kgme/crew_io.py", "kgme/review_run.py", "tests/test_checks_moved.py", "tests/test_width.py"]
+sources: ["HANDOFF-0166", "AUDIT-0453", "AUDIT-0459", "AUDIT-0461", "ADR-034", "kgme/checks/before_review.py", "kgme/checks/comments.py", "kgme/crew_io.py", "kgme/review_run.py", "tests/test_checks_moved.py", "tests/test_width.py"]
 tier: 2
 created: 2026-12-25T22:20:00-08:00
 period: 2026-12-25
 ---
 
-# HANDOFF-0166: plans are not patches, two unreliable tests are fixed, and the comment check still warns
+# HANDOFF-0166: the comment check refuses, plans are not patches, and two unreliable tests are fixed
 
-Items 2, 3 and 4 are done. **Item 1 is done except its last step: the comment check knows a moved line, but it still only warns.** Making it refuse would turn tests red whose toy builders I may not edit. The interrupt test was right to fail: it had found a real fault in how a crew stops.
+All four items are done, so **landing this branch closes HANDOFF-0166.** A new comment or docstring now stops a review before it starts; one moved word for word only warns. The interrupt test was right to fail: it had found a real fault in how a crew stops.
 
-## What is left, and the exact change
-`tests/fixtures/loop/builder_stub.py` and `tests/fixtures/loop/fake_codex.py` plant their seeded fault as a comment, `return a + b  # SEED`. Their diffs go through the checks, so a refusing comment check stops them before the toy reviewer. That breaks the tests in `tests/test_loop.py` and `tests/test_loop_codex.py` that need the seed to be reviewed. I found this by reading the files, because those tests cannot run in this sandbox. Both files are outside the Outputs, so I stopped there.
+## How item 1 was finished
+AUDIT-0466 and AUDIT-0467 blocked because the check still only warned (finding F1). The arbiter pair asked for an addendum on 2026-12-25, and this is it:
+1. `tests/fixtures/loop/builder_stub.py` and `tests/fixtures/loop/fake_codex.py` planted their seeded fault as a comment, which a refusing check stops before the toy reviewer. The seed is now a line of code, `SEED = 1`. Both files are outside the Outputs; the conductor allowed them on 2026-12-25, for the seed alone.
+2. `comments.CHECK` left `ADVISORY` in `kgme/checks/before_review.py`. Only the situation check still warns by rule.
+3. In `tests/test_checks_wired.py`, the `# why` case moved to the test of the refusing checks.
 
-**The arbiter pair ruled on this on 2026-12-25 (finding F1, after AUDIT-0466 and AUDIT-0467 blocked on it): items 2 to 4 land now, and HANDOFF-0166 stays open on item 1 until an addendum does the steps below.** So landing this branch must not close the handoff.
-
-To finish, in one change:
-1. In those two files, write the seed as code, not as a comment.
-2. Take `comments.CHECK` out of `ADVISORY` in `kgme/checks/before_review.py`.
-3. In `tests/test_checks_wired.py`, move the `# why` case from the test of the two warning checks to the test of the refusing ones.
-
-With steps 2 and 3 in place and step 1 not, `test_checks*.py`, `test_width.py`, `test_crew_resume.py`, `test_crew_run.py`, `test_crew_integration_diff.py`, `test_crew_vendor.py` and `test_crew_trial_tree.py` were green.
+I searched `tests/` for other toy builders whose diff goes through the checks and adds a comment or a docstring, and found none. The `# SEED` lines left in `tests/test_loop.py` are hand-written patches given straight to the arbiters, so no check reads them.
 
 ## What was built
 1. **A moved comment is told apart from a new one.**
@@ -38,7 +34,7 @@ With steps 2 and 3 in place and step 1 not, `test_checks*.py`, `test_width.py`, 
 5. **An interrupt during a crew's start stops every build.** See below.
 
 ## The comment check on the last thirty merges
-Read from git alone, each as the branch's own diff, `d3ef6ea` to `9042484`. This is what would be refused if the check refused.
+Read from git alone, each as the branch's own diff, `d3ef6ea` to `9042484`, before the check refused. This is what it would have refused.
 
 | | before | now |
 |---|---|---|
@@ -46,7 +42,7 @@ Read from git alone, each as the branch's own diff, `d3ef6ea` to `9042484`. This
 | findings that would refuse | 33 | 1 |
 | moved lines that only warn | 0 | 32 |
 
-The merge is `95e77b4` (HANDOFF-0145). The finding left is the docstring of `kgme/cli_parser.py`, where two lines were rewritten in place. I do not count it as a false alarm: the handoff asks that a changed word be refused, and AUDIT-0453 did not count it either. **The conductor judges this.** The cost of refusing is that a builder who must correct an old docstring has to delete it or leave it alone.
+The merge is `95e77b4` (HANDOFF-0145). The finding left is the docstring of `kgme/cli_parser.py`, where two lines were rewritten in place. **The conductor judged on 2026-12-25 that it is not a false alarm**, so the count is zero: the handoff asks that a changed word be refused. The cost of refusing is that a builder who must correct an old docstring has to delete it or leave it alone.
 
 ## The interrupt test
 - **How often it failed:** about 1 run in 20, in 1,500 runs beside one other test run. A single run alone passed.
@@ -58,9 +54,9 @@ The merge is `95e77b4` (HANDOFF-0145). The finding left is the docstring of `kgm
 `tests/policy/test_agents_sessions.py:239` also takes the last event of the shared test ledger, there the last `session` note. Another run could turn it red. It is outside the Outputs and in the live agent suite. The other tests that read that ledger filter by their own run or unit, or use a ledger of their own.
 
 ## How it was tested
-- **Red first:** 12 cases in `tests/test_checks_moved.py`, 9 in `tests/test_checks_wired.py`, and one each in `tests/test_width.py`, `tests/test_crew_run.py` and `tests/test_crew_integration_diff.py`. The others passed from the start and guard what must not change, such as a diff under a `:plan` name. I rewrote the moved-line cases once the check stayed advisory, and saw them red again with the new rule switched off.
-- **The sandbox** refuses writes to the main checkout's test ledger, so I ran `tests/test_crew_run.py` through a scratch file that gives it a ledger of its own. The review's gate runs it as it is.
+- **Red first:** 12 cases in `tests/test_checks_moved.py`, 9 in `tests/test_checks_wired.py`, and one each in `tests/test_width.py`, `tests/test_crew_run.py` and `tests/test_crew_integration_diff.py`. The others passed from the start and guard what must not change, such as a diff under a `:plan` name. The moved-line cases were also seen red with the new rule switched off. In the addendum, the `# why` case was red until the check left `ADVISORY`.
+- **The sandbox** refuses writes to the main checkout's test ledger and refuses `ps`. So I ran the crew and loop tests through a scratch file that gives them a ledger of their own and, for the loop tests that plant the seed, an empty process list. The review's gate runs them as they are.
 - **The merge count and the repeated runs** were scratch pytest files in `logs/scratch/`, not committed.
 
 ## How to check it
-`uv run --frozen pytest -q tests/test_checks.py tests/test_checks_moved.py tests/test_checks_wired.py tests/test_crew_run.py tests/test_crew_resume.py tests/test_crew_integration_diff.py tests/test_width.py`
+`uv run --frozen pytest -q tests/test_checks.py tests/test_checks_moved.py tests/test_checks_wired.py tests/test_crew_run.py tests/test_crew_resume.py tests/test_crew_integration_diff.py tests/test_width.py tests/test_loop.py tests/test_loop_codex.py`
