@@ -35,10 +35,15 @@ All six items are built, rounds included. **No real Nous model has run yet; ever
 ## Added beyond the handoff, for safety
 - The acceptance run no longer gets environment variables whose names look like secrets, since its output is sent out.
 - On the Nous route that run cannot read the other workspaces, which hold `memory/`.
+- **The home is closed on the Nous route** (the conductor's ruling of 2026-12-26, which closes a limit of the first version). Every acceptance run there, in the workspace too, is denied the whole home folder and `/Volumes`, by reading, listing, hard link or clone. Then only these are opened: the folder it runs in, the folder `uv python dir` names, and the uv binary. The uv cache of the run is already inside that folder, so the shared one stays closed. The parent folders give their metadata, not their lists. The closed names and `.git` are denied after that, so they still win.
+- The lane refuses to start when an opened place is, holds or sits inside a denied folder, or is or holds the home. Since the home is closed, git and uv run there without the user's own settings.
+- **What a text holds:** the rules, the task and its handoff, the Outputs and closed tests as they stand in the export, the output within its bound, and why the last answer was refused, within the same bound. Nothing else is added.
 - A link in the export is neither read nor written, even one put there between two steps: every folder and file is opened without following links, and the open file must be the one its name still points to, with no second link (F1 of AUDIT-0477 and AUDIT-0478).
 
 ## Limits
-- The acceptance run can still read other folders of this Mac that no rule closes, such as `~/Documents`, and its output is sent.
+- The acceptance run can still read what lies outside the home and `/Volumes`: the system's folders and the temporary ones, which tests need. A private file another program leaves in `/private/tmp` is readable there.
+- On the Ollama route, and with `--red`, the acceptance run can still read folders such as `~/Documents`. That output is not sent by this code; those routes were left as they were.
+- An acceptance command that needs a file of the home, or the user's git settings, cannot go green on the Nous route.
 - `kgme land` does not know which model a lane used, so it would not stop a Nous model from reviewing code it wrote.
 - A file that holds one of the three marker lines cannot be edited there.
 - An Ollama session that runs past an hour still counts as a try: its result does not say whether a token was used.
@@ -49,7 +54,7 @@ All six items are built, rounds included. **No real Nous model has run yet; ever
 ## Tests
 - **Red first:** all of `tests/test_nous_worker.py`, which could not import the module; in `tests/test_worker_lane.py`, the eight cases with no token and the run of 2026-12-25; and the two-PASS list in `tests/test_land_two.py`.
 - **The case of a file swapped for a link** was seen red with the no-link flag taken out: it read and wrote the file outside. The four cases of a hard link taken away before the check were red before their fix.
-- **Not provable in the builder's sandbox,** because one macOS sandbox cannot start inside another: the eight sandbox cases in `tests/test_nous_worker.py` and one in `tests/test_worker_lane.py`. They passed in the gate of review cycle 1.
+- **Not provable in the builder's sandbox,** because one macOS sandbox cannot start inside another: the 19 sandbox cases in `tests/test_nous_worker.py`, 11 of them for the closed home, and one in `tests/test_worker_lane.py`. The gate of the review runs them.
 
 ## How to check it
 `uv run --frozen pytest -q tests/test_nous_worker.py tests/test_worker_lane.py tests/test_land_two.py`
