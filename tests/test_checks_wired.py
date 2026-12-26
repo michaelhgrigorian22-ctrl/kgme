@@ -155,6 +155,46 @@ def test_the_two_checks_with_false_alarms_warn_and_the_reviewer_starts(
     assert line in capsys.readouterr().out and started == [ROUTES[0]]
 
 
+def test_a_moved_docstring_warns_and_the_reviewer_starts(
+    fx: toy.Fixture, capsys, started: list[str]
+) -> None:
+    doc = '"""Why it is so."""\n'
+    committed(fx, {CODE: doc + CLEAN})
+    assert cycle(fx, ROUTES[0], staged(fx, {CODE: CLEAN, "kgme/other.py": doc})) == 0
+    said = capsys.readouterr().out
+    assert "advisory: kgme/other.py:1: no-comment: <module>: a docstring, moved" in said
+    assert started == [ROUTES[0]]
+
+
+EXAMPLE = (
+    f"# Plan: {toy.HANDOFF}\n\n```\n--- a/{CODE}\n+++ b/{CODE}\n@@ -1 +1 @@\n-a\n+b\n"
+    f"diff --git a/{CODE} b/{CODE}\n@@ -1 +1 @@\n```\n"
+)
+
+
+@pytest.mark.parametrize("model", ROUTES)
+def test_a_plan_that_shows_a_diff_reaches_the_reviewer(
+    fx: toy.Fixture, capsys, started: list[str], model: str
+) -> None:
+    places = two.places_for(fx)
+    unit = f"{toy.HANDOFF}:plan"
+    code = review_run.run_cycle(unit, model, "", EXAMPLE, places, False, backoff=(), is_plan=True)
+    assert code != before_review.REFUSED and len(started) == 1
+    assert "could not be read" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("unit", [UNIT, f"{toy.HANDOFF}:plan"])
+def test_a_diff_is_checked_whatever_its_unit_or_its_text_looks_like(
+    fx: toy.Fixture, capsys, started: list[str], unit: str
+) -> None:
+    places = two.places_for(fx)
+    diff = staged(fx, {CODE: SHELL})
+    for text in (diff, f"# Plan: {toy.HANDOFF}\n\n## Task: a\n{diff}", EXAMPLE):
+        code = review_run.run_cycle(unit, ROUTES[0], "", text, places, False, backoff=())
+        assert code == before_review.REFUSED
+    assert FOUND in capsys.readouterr().out and started == []
+
+
 def test_an_old_finding_on_a_line_the_diff_leaves_alone_is_not_refused(
     fx: toy.Fixture, capsys, started: list[str]
 ) -> None:
@@ -255,7 +295,7 @@ def planned(fx: toy.Fixture, monkeypatch: pytest.MonkeyPatch) -> tuple[list | No
         "models": {"builder": "claude-opus-5-5", "reviewer": "gpt-6-astra"},
         "hooks": {"read_only_tools": [], "human_paths": [], "blocklist": []},
     }
-    monkeypatch.setattr(review_run, "run_cycle", lambda *a, **k: 0)
+    monkeypatch.setattr(review_run, "run_cycle", lambda *a, is_plan=False, **k: 0 if is_plan else 1)
     folder = fx.main / "logs" / "scratch" / "crew" / "R"
     tasks, _ = crew_io.run_plan_loop(
         toy.HANDOFF, fx.main, settings, two.places_for(fx), "R", None,
