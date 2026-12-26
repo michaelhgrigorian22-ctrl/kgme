@@ -100,6 +100,10 @@ def scan_python(change: Change, check: str, scan: Scan) -> list[Finding]:
     except (SyntaxError, ValueError):
         before = []
     return [
-        Finding(check, change.path, s.start, s.where, s.text)
+        Finding(check, change.path, s.start, s.where, s.text, class_of(change, s))
         for s in new_spots(change, after, before)
     ]
+
+
+def class_of(change: Change, found: Spot) -> str:
+    return "blocking" if change.touches(found.start, found.end) else "advisory"
