@@ -13,6 +13,9 @@ def add_parser(subcommands: argparse._SubParsersAction) -> None:
     session_parser.add_argument("--model", help="a code-class [models] key: the cheap lane (0053)")
     session_parser.add_argument("--red", help="the cheap lane's red command, to make exit 0")
     session_parser.add_argument(
+        "--table", action="store_true", help="work: print what each run of the task lane took"
+    )
+    session_parser.add_argument(
         "--dry-run", action="store_true", help="print the command and settings; start nothing"
     )
     # `*`, never REMAINDER: the launcher's own flags are read wherever they sit, and only what
@@ -24,6 +27,10 @@ def run(args: argparse.Namespace) -> int:
     """`kgme session <level> [--handoff ID] [-- extra]` (HANDOFF-0047), in `kgme.session`."""
     from kgme import config, paths, session
 
+    if args.table:
+        from kgme import worker_lane
+
+        return worker_lane.run_table(paths.root(), config.read_config())
     extra = list(args.extra)
     return session.run_session(
         args.level, args.handoff, extra, paths.root(), config.read_config(), args.dry_run,
