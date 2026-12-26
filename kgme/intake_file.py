@@ -13,11 +13,16 @@ DROPPED = "dropped by the conductor"
 RELEASABLE = (intake_extract.SCORED, intake_extract.UNTRAINED)
 
 
-def restore_notes(state: dict, notes: dict[str, dict]) -> None:
+def restore_notes(state: dict, notes: dict[str, dict]) -> int:
+    skipped = 0
     for key, note in notes.items():
         ident, at = key.rpartition(":")[2], note["ts"]
         if key.startswith(intake_io.ITEM_KEY) and ident not in state["items"]:
-            item = intake_extract.item_from_note(note["summary"], at)
+            try:
+                item = intake_extract.item_from_note(note["summary"], at)
+            except ValueError:
+                skipped += 1
+                continue
             state["items"][ident] = item
             if item["status"] == "dropped":
                 intake_io.put_dropped(state, ident, at, item["reason"])
@@ -26,28 +31,38 @@ def restore_notes(state: dict, notes: dict[str, dict]) -> None:
             result, _, reason = note["summary"].partition(": ")
             message = {"result": result, "at": at, "first": at, "tries": 0, "note": note["id"]}
             intake_io.put_message(state, ident, message, reason)
+    return skipped
 
 
-def restore_choices(state: dict, chosen: list[dict]) -> None:
+def restore_choices(state: dict, chosen: list[dict]) -> int:
+    skipped = 0
     for event in chosen:
         ident = event["key"].rpartition(":")[2]
         item = state["items"].get(ident)
         if item is None or item["status"] != "pending":
             continue
-        route = event["summary"].split()[1]
+        words = event["summary"].split()
+        if len(words) < 2 or words[1] not in STATUSES:
+            skipped += 1
+            continue
+        route = words[1]
         item["route"], item["status"] = route, STATUSES[route]
         item.pop("filing", None)
         if route == "drop":
             intake_io.put_dropped(state, ident, event["ts"], DROPPED)
+    return skipped
 
 
 def restore(state: dict, found: list[dict]) -> dict:
     answered = {event["ref"] for event in found if event["status"] == "ok"}
     done = [event for event in found if event["kind"] == "intent" and event["id"] in answered]
     reads = [event["ts"] for event in done if event["key"] == intake_io.READ_KEY]
-    restore_notes(state, {event["key"]: event for event in found if event["kind"] == "note"})
-    restore_choices(state, done)
-    state["last_run"] = state["last_run"] or (reads[-1] if reads else "")
+    notes = restore_notes(
+        state, {event["key"]: event for event in found if event["kind"] == "note"}
+    )
+    choices = restore_choices(state, done)
+    state["skipped"] = notes + choices
+    state["last_run"] = state.get("last_run") or (reads[-1] if reads else "")
     return state
 
 
@@ -96,6 +111,12 @@ def list_lines(state: dict, waiting: bool = True, everything: bool = False) -> l
         if len(shown) < len(state[name]):
             earlier = len(state[name]) - len(shown)
             lines.append(f"{name} before the last run: {earlier} (kgme intake list --all)")
+    skipped = state.get("skipped", 0)
+    if skipped:
+        if skipped == 1:
+            lines.append("skipped: 1 ledger row that does not parse")
+        else:
+            lines.append(f"skipped: {skipped} ledger rows that do not parse")
     return lines
 
 
