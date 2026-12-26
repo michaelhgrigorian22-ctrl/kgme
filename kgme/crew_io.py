@@ -282,8 +282,9 @@ def run_plan_loop(
         code = 0
         if not crew_resume_io.run_standing_plan(handoff, plan, places):
             code = review_run.run_cycle(
-                plan_unit, reviewer, dispositions or opening, plan, plan_places, False
-            )
+                plan_unit, reviewer, dispositions or opening, plan, plan_places, False,
+                is_plan=True,
+            )  # fmt: skip
         opening = ""
         state = review.loop_state(review_io.read_handoff_events(plan_unit, places.dirs))
         if code == 0:
@@ -676,6 +677,12 @@ def task_contract(task: Task) -> str:
     )
 
 
+def write_checks_gate(name: str, checked: before_review.Checked, places: review_io.Places) -> int:
+    print("\n".join(checked.lines()))
+    count = f"{len(checked.refusals)} failed\n{trailer(0, 'checks')}"
+    return review_run.write_gate(name, 1, count, places, "pair")
+
+
 def run_codex_cycle(
     main: Path, settings: dict, places: review_io.Places, task: Task, ws: Path, reviewer: str
 ) -> tuple[str, str]:
@@ -691,11 +698,9 @@ def run_codex_cycle(
         return "done", ""  # nothing staged: the loop closes it as ended, no PASS
     checked = before_review.read_checked(patch, ws)
     if checked.refusals:
-        said = "\n".join(checked.lines())
-        print(said)
-        count = f"{len(checked.refusals)} failed\n{trailer(0, 'checks')}"
-        if review_run.write_gate(name, 1, count, places, "pair") == 3:
+        if write_checks_gate(name, checked, places) == 3:
             return "halted", "the checks halted: their finding count has not fallen"
+        said = "\n".join(checked.lines())
         return "again", f"The checks refused the diff before any gate or review:\n{said}"
     code, output, tree = review_io.run_make_check(ws)
     gate = review_run.write_gate(name, code, output, places, "pair", tree)
@@ -845,9 +850,11 @@ def run_builds(builds: list[Callable[[], dict]], stop: Callable[[list], None]) -
         for thread in threads:
             while thread.is_alive():
                 thread.join(JOIN_SECONDS)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, RuntimeError) as error:
+        if not any(isinstance(e, KeyboardInterrupt) for e in (error, error.__context__)):
+            raise
         stop(threads)
-        raise
+        raise KeyboardInterrupt from error
     if errors:
         raise errors[0]
     return [r for r in results if r is not None]
@@ -1195,8 +1202,12 @@ def run_crew_steps(
         code = 0
     elif check_ok:
         tree = run_git(["rev-parse", f"{head}^{{tree}}"], main).stdout.strip()
-        review_run.write_gate(int_unit, 0, "", places, "pair", tree)
-        code = run_integration_review(main, head, int_unit, integration_reviewer, patch, places)
+        checked = before_review.read_checked(patch, main)
+        if checked.refusals:
+            write_checks_gate(int_unit, checked, places)
+        else:
+            review_run.write_gate(int_unit, 0, "", places, "pair", tree)
+            code = run_integration_review(main, head, int_unit, integration_reviewer, patch, places)
     if code == 0:
         state["status"], state["sha"] = "awaiting approval", head
         ledger.append(
