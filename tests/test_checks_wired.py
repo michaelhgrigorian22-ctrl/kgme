@@ -132,25 +132,21 @@ NO_INTENT = "from kgme import events\n\nevents.make_event(kind='outcome', ref=No
         (CODE, SHELL, FOUND),
         ("tests/test_toy.py", LIVE, "tests/test_toy.py:5: live-state: test_it: "),
         (CODE, NO_INTENT, f"{CODE}:3: outcome-intent: <module>: "),
+        (CODE, "VALUE = 1  # why\n", f"{CODE}:1: no-comment: <module>: a comment"),
     ],
 )
-def test_three_checks_refuse(
+def test_four_checks_refuse(
     fx: toy.Fixture, capsys, started: list[str], rel: str, text: str, line: str
 ) -> None:
     assert cycle(fx, ROUTES[0], staged(fx, {rel: text})) == before_review.REFUSED
     assert f"\n{line}" in f"\n{capsys.readouterr().out}" and started == []
 
 
-@pytest.mark.parametrize(
-    "text, line",
-    [
-        ("VALUE = 1  # why\n", f"advisory: {CODE}:1: no-comment: <module>: a comment"),
-        ("import json\n\nA = json.loads('1')\n", f"advisory: {CODE}:3: situation: <module>: "),
-    ],
-)
-def test_the_two_checks_with_false_alarms_warn_and_the_reviewer_starts(
-    fx: toy.Fixture, capsys, started: list[str], text: str, line: str
+def test_the_check_with_false_alarms_warns_and_the_reviewer_starts(
+    fx: toy.Fixture, capsys, started: list[str]
 ) -> None:
+    text = "import json\n\nA = json.loads('1')\n"
+    line = f"advisory: {CODE}:3: situation: <module>: "
     assert cycle(fx, ROUTES[0], staged(fx, {CODE: text})) == 0
     assert line in capsys.readouterr().out and started == [ROUTES[0]]
 
