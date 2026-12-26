@@ -431,6 +431,34 @@ def test_a_file_opened_to_write_is_a_write_and_one_opened_to_read_is_not() -> No
 
 
 @pytest.mark.blocking
+@pytest.mark.parametrize(
+    "module", ["gzip", "bz2", "lzma", "codecs", "io", "tarfile", "wave", "tokenize"]
+)
+def test_a_module_that_opens_a_named_file_is_read_by_its_mode(module: str) -> None:
+    def opened(mode: str) -> list[Finding]:
+        lines = f"    {module}.open('wax.gz'{mode})\n" * 2
+        return situations.check_situations(added(f"import {module}\n\n\ndef go():\n{lines}"))
+
+    assert opened("") == opened(", 'rb'") == []
+    assert "several-steps" in opened(", 'wb'")[0].text
+
+
+@pytest.mark.blocking
+def test_a_first_word_that_is_no_mode_is_a_name() -> None:
+    text = "def go(a):\n    a.open('wax.txt')\n    a.open('extra+data')\n"
+    assert situations.check_situations(added(text)) == []
+
+
+@pytest.mark.blocking
+def test_a_finding_on_a_line_the_diff_left_alone_is_advisory() -> None:
+    read = RUN + "    x = subprocess.run(argv, timeout=9)\n    return x.returncode\n"
+    dropped = read.replace("return x.returncode", "return x.stdout")
+    broken = unsafe.check_unsafe_calls([Change("kgme/toy.py", read, dropped)])
+    assert [f.cls for f in broken] == ["advisory"]
+    assert [f.cls for f in unsafe.check_unsafe_calls(added(dropped))] == ["blocking"]
+
+
+@pytest.mark.blocking
 def test_a_write_inside_a_loop_is_several_steps() -> None:
     text = "def go(paths):\n    for path in paths:\n        path.unlink()\n"
     assert "several-steps" in situations.check_situations(added(text))[0].text
