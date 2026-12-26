@@ -45,6 +45,8 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|API_?KEY|PRIVATE_?KEY", re.IGNORECASE)
 VOLUMES = Path("/Volumes")
 READS = "file-read* file-link file-clone"
+OTHER_PROGRAMS = "(deny mach-lookup)\n(deny appleevent-send)\n(deny lsopen)\n"
+PASSED_NAME = re.compile(r"PATH|HOME|USER|LANG|LC_\w+|TMPDIR|TZ")
 HOMELESS = {"GIT_CONFIG_GLOBAL": "/dev/null", "UV_NO_CONFIG": "1"}
 IDENTITY = ("-c", "user.name=kgme", "-c", "user.email=kgme@localhost")
 
@@ -238,11 +240,12 @@ def run_red(
     from kgme import session
 
     root, names = where.resolve(), read_denied_names(settings)
-    fence = build_home_fence(Path.home().resolve(), [root, *opened]) if opened else ""
+    env, fence = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k)}, ""
+    if opened:
+        env = {k: v for k, v in env.items() if PASSED_NAME.fullmatch(k)} | HOMELESS
+        fence = OTHER_PROGRAMS + build_home_fence(Path.home().resolve(), [root, *opened])
     profile = build_red_profile(root, mains, denied, names, fence)
     argv = [SANDBOX_EXEC, "-p", profile, *read_red_argv(red)]
-    env = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k)}
-    env |= HOMELESS if opened else {}
     try:
         ran = subprocess.run(
             argv, cwd=where, capture_output=True, text=True, timeout=RED_TIMEOUT,
