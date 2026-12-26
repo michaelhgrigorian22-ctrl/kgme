@@ -23,7 +23,7 @@ PROTECTED_FILES = (
     "kgme/review.py", "kgme/gate.py", "kgme/gate_run.py", "kgme/review_run.py",
     "kgme/review_io.py", "kgme/nous_review.py", "kgme/nous_send.py", "kgme/review_trial.py",
     "Makefile", "kgme/worker_lane.py", "kgme/cheap.py", "kgme/commands/review.py",
-    "kgme/crew_io.py",
+    "kgme/crew_io.py", "kgme/nous_worker.py",
 )  # fmt: skip
 PROTECTED_PREFIXES = (
     "control/", "kgme/hooks/", "kgme/hermes_fence", "kgme/hermes_plugin/", ".claude/", ".codex/",
