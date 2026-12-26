@@ -22,7 +22,8 @@ PROTECTED_FILES = (
     "kgme/loop_outputs.py", "kgme/session.py", "kgme/session_logic.py", "kgme/handoff_open.py",
     "kgme/review.py", "kgme/gate.py", "kgme/gate_run.py", "kgme/review_run.py",
     "kgme/review_io.py", "kgme/nous_review.py", "kgme/nous_send.py", "kgme/review_trial.py",
-    "Makefile",
+    "Makefile", "kgme/worker_lane.py", "kgme/cheap.py", "kgme/commands/review.py",
+    "kgme/crew_io.py",
 )  # fmt: skip
 PROTECTED_PREFIXES = (
     "control/", "kgme/hooks/", "kgme/hermes_fence", "kgme/hermes_plugin/", ".claude/", ".codex/",
@@ -194,6 +195,8 @@ def pass_reason(
         return "its review intent is not on record"
     if not reviewer:
         return "its reviewer is not named"
+    if review.is_open_weight(reviewer):
+        return f"{reviewer} {review.NEVER_REVIEWS}"
     route = review.route_of(intent.get("summary") or "")
     if route != review.NOUS_ROUTE and not review.saw_tree(route):
         return f"its route {route} is unknown"
