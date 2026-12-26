@@ -2,10 +2,10 @@
 id: HANDOFF-0167
 type: handoff
 created: 2026-12-25T23:20:00-08:00
-from: claude-code
+from: michou
 to: claude-code
 tier: 2
-status: proposed
+status: open
 depends_on: [HANDOFF-0154, HANDOFF-0165]
 ---
 
