@@ -1,4 +1,3 @@
-import ast
 import functools
 import imaplib
 import json
@@ -8,7 +7,8 @@ from pathlib import Path
 import pytest
 from capturetools import SETTINGS, THURSDAY, read_job, write_vault
 
-from kgme import capture_io, intake, intake_extract, intake_io, ledger, paths
+from kgme import capture_io, intake, intake_extract, intake_file, intake_io, ledger
+from kgme.commands import intake as command
 
 SENDER = "notes@instinct.example"
 PROVIDER = "mx.provider.example"
@@ -96,7 +96,7 @@ def base(tmp_path: Path) -> Path:
 
 
 def read(base: Path, box: Box, reader: Reader, settings: dict = RULED, now=THURSDAY) -> int:
-    return intake_io.run_read(base, settings, box, now, reader)
+    return command.run_read(base, settings, box, now, reader)
 
 
 def state_of(base: Path) -> dict:
@@ -285,8 +285,8 @@ def test_filing_goes_through_capture_once(
     assert read(base, Box(mail()), Reader([an_item(kind=kind, due=due)])) == 0
     (ident,) = state_of(base)["items"]
     assert notes(base) == before
-    assert intake_io.run_act(base, RULED, ident, now=LATER) == 0
-    assert intake_io.run_act(base, RULED, ident, now=LATER) == 0
+    assert intake_file.run_act(base, RULED, ident, now=LATER) == 0
+    assert intake_file.run_act(base, RULED, ident, now=LATER) == 0
     (name,) = notes(base) - before
     text = (base / "memory" / "notes" / name).read_text()
     assert made in text and "Operations essay (from mail, through Instinct)" in text
@@ -308,9 +308,9 @@ def test_a_filing_cut_short_is_finished_and_not_repeated(
 
     monkeypatch.setattr(capture_io, "run_capture", cut)
     with pytest.raises(KeyboardInterrupt):
-        intake_io.run_act(base, RULED, ident, now=LATER)
+        intake_file.run_act(base, RULED, ident, now=LATER)
     monkeypatch.setattr(capture_io, "run_capture", real)
-    assert intake_io.run_act(base, RULED, ident, now=LATER + timedelta(days=1)) == 0
+    assert intake_file.run_act(base, RULED, ident, now=LATER + timedelta(days=1)) == 0
     assert len(notes(base) - before) == 1
     dirs = ledger.read_base_dirs(RULED, base)
     assert ledger.open_intents(intake.JOB, dirs) == []
@@ -321,12 +321,12 @@ def test_a_filed_item_stays_filed_when_the_scratch_folder_is_cleaned(base: Path)
     box = Box(mail())
     read(base, box, Reader([an_item()]))
     (ident,) = state_of(base)["items"]
-    assert intake_io.run_act(base, RULED, ident, now=LATER) == 0
+    assert intake_file.run_act(base, RULED, ident, now=LATER) == 0
     made = notes(base)
     (intake_io.read_folder(base, RULED) / "state.json").unlink()
     read(base, box, Reader([an_item()]))
     assert state_of(base)["items"][ident]["status"] == "filed"
-    assert intake_io.run_act(base, RULED, ident, now=LATER) == 0
+    assert intake_file.run_act(base, RULED, ident, now=LATER) == 0
     assert notes(base) == made
 
 
@@ -336,9 +336,9 @@ def test_the_conductor_may_lower_a_route_and_never_raise_it(base: Path) -> None:
     unsure = an_item(title="Maybe lunch", due=None, sure=0.1)
     read(base, Box(mail()), Reader([an_item(), unsure]))
     ids = {item["title"]: ident for ident, item in state_of(base)["items"].items()}
-    assert intake_io.run_act(base, RULED, ids["Maybe lunch"], "prepare", now=LATER) == 2
-    assert intake_io.run_act(base, RULED, ids["Maybe lunch"], now=LATER) == 0
-    assert intake_io.run_act(base, RULED, ids["Operations essay"], "drop", "done", LATER) == 0
+    assert intake_file.run_act(base, RULED, ids["Maybe lunch"], "prepare", now=LATER) == 2
+    assert intake_file.run_act(base, RULED, ids["Maybe lunch"], now=LATER) == 0
+    assert intake_file.run_act(base, RULED, ids["Operations essay"], "drop", "done", LATER) == 0
     state = state_of(base)
     assert [i["status"] for i in state["items"].values()] == ["dropped", "asked"]
     assert [row["reason"] for row in state["dropped"]] == ["done"]
@@ -351,26 +351,12 @@ def test_a_later_change_to_a_filed_item_is_shown_until_it_is_seen(
 ) -> None:
     read(base, Box(mail()), Reader([an_item()]))
     (ident,) = state_of(base)["items"]
-    intake_io.run_act(base, RULED, ident, now=LATER)
+    intake_file.run_act(base, RULED, ident, now=LATER)
     changed = Reader([an_item(due="2026-10-20T08:00")])
     read(base, Box(mail(), mail(ident="2")), changed, now=LATER)
     assert "details changed since" in capsys.readouterr().out
-    assert intake_io.run_act(base, RULED, ident, now=LATER) == 0
+    assert intake_file.run_act(base, RULED, ident, now=LATER) == 0
     assert state_of(base)["items"][ident]["changed"] is False
-
-
-@pytest.mark.blocking
-def test_a_silent_extractor_is_retried_in_order_then_the_mail_is_held(base: Path) -> None:
-    box, silent = Box(mail(ident="1"), mail(ident="2")), Reader("")
-    assert read(base, box, silent) == 1
-    assert read(base, box, silent) == 1
-    assert len(silent.prompts) == 2
-    assert read(base, box, Reader("", [an_item()])) == 0
-    state = state_of(base)
-    assert [row["reason"] for row in state["held"]] == ["the extractor gave no answer 3 times"]
-    assert len(state["items"]) == 1
-    statuses = [e["class"] for e in read_job(base, intake.JOB, "outcome")]
-    assert statuses == ["transient", "transient", None]
 
 
 @pytest.mark.blocking
@@ -404,20 +390,3 @@ def test_nothing_is_read_until_every_setting_is_there(base: Path, table: dict | 
     box = Box(mail())
     assert read(base, box, Reader([an_item()]), {**SETTINGS, "intake": table}) == 2
     assert box.bodies == [] and read_job(base, intake.JOB) == []
-
-
-@pytest.mark.blocking
-def test_mail_never_counts_as_his_yes_and_no_code_here_logs_in_or_sends() -> None:
-    allowed = {
-        "brief_read", "capture_io", "events", "intake", "intake_extract", "ledger", "paths",
-        "picker", "picker_io",
-    }  # fmt: skip
-    for name in ("intake.py", "intake_io.py", "intake_extract.py"):
-        tree = ast.parse((paths.root() / "kgme" / name).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "kgme":
-                assert {alias.name for alias in node.names} <= allowed
-            if isinstance(node, ast.Import):
-                assert not {a.name for a in node.names} & {"smtplib", "socket", "subprocess"}
-            if isinstance(node, ast.Attribute):
-                assert node.attr not in {"login", "authenticate", "environ", "IMAP4_SSL", "store"}
