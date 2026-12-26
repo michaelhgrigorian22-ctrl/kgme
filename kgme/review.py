@@ -31,7 +31,7 @@ TREE_ROUTES = (BEFORE_ROUTES, "claude", "codex")
 NAME_PARTS = re.compile(r"[a-z]+|\d+")
 ALIAS_WORDS = {"latest"}
 OPEN_WEIGHT = re.compile(
-    r"(?<![a-z0-9])(?:deep[-_.\s]*seek|glm|qwen|kimi|mini[-_.\s]*max|llama|mistral|mixtral"
+    r"(?:deep[-_.\s]*seek|glm|qwen|kimi|mini[-_.\s]*max|llama|mistral|mixtral"
     r"|hermes|gemma|gpt[-_.\s]*oss|nemotron|phi)(?![a-z])"
 )
 NEVER_REVIEWS = "is an open-weight model; it writes code and never reviews (data.open-weight)"
