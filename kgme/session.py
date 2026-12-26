@@ -47,9 +47,10 @@ import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
-from kgme import clean_fs, conductor, events, ledger, loop_outputs, paths
+from kgme import clean_fs, conductor, events, ledger, loop_outputs, paths, session_logic
 from kgme.session_logic import (  # noqa: F401 - the launcher's pure half, re-exported
     AUTHORS,
     EDIT_OUTPUTS,
@@ -138,6 +139,58 @@ def read_route(
     return "cheap"
 
 
+def read_covered(roots: Iterable[Path], lines: Iterable[str]) -> list[str]:
+    from kgme.sync_git import run_git
+
+    specs = [f":(top,icase){session_logic.line_root(line)}" for line in lines]
+    found: list[str] = []
+    for root in roots:
+        listed = run_git(["ls-files", "-z", "--cached", "--others", "--", *specs], root)
+        found += filter(None, listed.stdout.split("\0"))
+    return found
+
+
+def read_opening_problem(
+    entry: str, workspace: Path, main: Path, settings: dict, handoff: str
+) -> str:
+    from kgme.hooks import guard, pre_tool_guard
+
+    blocked = settings["hooks"].get("blocklist", [])
+    names = [p.removeprefix("**/") for p in blocked if p.startswith("**/")]
+    roots = [paths.resolve(p, workspace) for p in blocked if not p.startswith("**/")]
+    if guard.is_blocklisted(workspace / entry, roots, names):
+        return f"{entry} is on the guard's blocklist"
+    return pre_tool_guard._read_path_problem(
+        workspace, entry
+    ) or pre_tool_guard._read_handoff_problem(main, settings, handoff, entry)
+
+
+def read_opening(
+    entries: tuple[str, ...],
+    workspace: Path,
+    main: Path,
+    settings: dict,
+    handoff: str,
+    policy: dict,
+) -> tuple[dict[str, tuple[str, ...]], dict]:
+    human = tuple(settings.get("hooks", {}).get("human_paths", ()))
+    closed = ("memory", settings.get("paths", {}).get("vault", "memory"))
+    opened = session_logic.opened_outputs(entries, workspace, human, closed)
+    if not opened:
+        return {}, {}
+    try:
+        for entry in opened:
+            problem = read_opening_problem(entry, workspace, main, settings, handoff)
+            if problem:
+                raise ValueError(problem)
+        deny = (policy.get("permissions") or {}).get("deny", [])
+        freed = session_logic.opened_lines(deny, opened)
+        swaps = session_logic.swap_lines(freed, read_covered((main, workspace), freed))
+    except (clean_fs.Refused, OSError, ValueError, RuntimeError, SubprocessError) as error:
+        return {}, {"opening_error": f"{type(error).__name__}: {error}"[:200]}
+    return swaps, {"opened": list(opened)}
+
+
 def read_launch(
     level: str,
     handoff: str | None,
@@ -191,9 +244,11 @@ def read_launch(
         env |= BASH_TIMEOUTS
     tmp = Path(tempfile.gettempdir()).resolve()
     rendered = render(json.loads(template_text), workspace, tmp, entries, main)
-    policy_sha = None
+    policy_sha, opening = None, {}
     if level == "loose":
-        rendered, policy_sha = carry_policy(rendered, read_main_policy(main), main)
+        policy = read_main_policy(main)
+        swaps, opening = read_opening(entries, workspace, main, settings, str(handoff), policy)
+        rendered, policy_sha = carry_policy(rendered, policy, main, swaps)
     body = json.dumps(rendered, indent=2, sort_keys=True) + "\n"
     copy = paths.scratch_dir(settings, main) / "sessions" / run / f"{level}.json"
     claude_md, claude_path, carried = "", None, {}
@@ -223,6 +278,7 @@ def read_launch(
         "claude_md": claude_path.relative_to(main).as_posix() if claude_path else None,
         "claude_md_sha256": sha256_text(claude_md) if claude_path else None,
         **carried,
+        **opening,
         "env": dict(sorted(env.items())),
         "argv": argv,
         "model": model,
