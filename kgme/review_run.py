@@ -170,6 +170,7 @@ def run_cycle(
     rulings_seen: tuple[str, ...] | None = None,
     contract: str = "",
     second: bool = False,
+    is_plan: bool = False,
 ) -> int:
     """One cycle. Returns the exit code; prints the verdict line (on a BLOCK followed by the
     audit's findings table, HANDOFF-0103), then the escalation packet on a halt.
@@ -247,7 +248,9 @@ def run_cycle(
         )
         print(prompt)
         return 0
-    checked = before_review.read_checked(patch_text, places.tree)
+    checked = before_review.Checked()
+    if not is_plan:
+        checked = before_review.read_checked(patch_text, places.tree)
     for line in checked.lines():
         print(line)
     if checked.refusals:
