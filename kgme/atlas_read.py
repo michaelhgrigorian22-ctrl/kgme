@@ -223,6 +223,7 @@ def read_slice(
     nodes = atlas.build_graph(sources, [], tracked)
     around = read_permitted(base, around, excluded)
     entries = [a.rstrip("/") + "/" if (base / a).is_dir() else a for a in around]
+    text = ""
     if handoff:
         held = [n for n in nodes.values() if n.kind == "handoff" and n.name == handoff]
         if not held:
@@ -231,7 +232,8 @@ def read_slice(
         entries = loop_outputs.parse_outputs(text) + entries
     seeds = atlas_slice.read_seeds(entries, nodes)
     edges = atlas_slice.read_edges(sources, nodes)
-    built = atlas_slice.build_slice(nodes, seeds, excluded, edges)
+    history = atlas_slice.read_history(sources, tracked, text)
+    built = atlas_slice.build_slice(nodes, seeds, (*excluded, *history), edges)
     # an omitted budget takes the default; a given one, zero included, is checked (F5)
     limit = budget if budget is not None else settings.get("atlas", {}).get("slice_budget")
     limit = SLICE_BUDGET if limit is None else limit
