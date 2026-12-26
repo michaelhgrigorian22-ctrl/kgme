@@ -177,6 +177,9 @@ def run_cycle(
     `contract` is a crew task's own terms (its Outputs, acceptance check and description),
     put before the prompt so a task's diff is judged against the task, and the handoff's
     whole What and Acceptance test at integration (HANDOFF-0048, review cycle 2 F20)."""
+    if review.is_open_weight(model):
+        print(f"kgme review: {model} {review.NEVER_REVIEWS}")
+        return 3
     handoff_path = review_io.read_handoff_path(places.handoff_dir, handoff)
     if handoff_path is None:
         print(f"kgme review: no file under {places.handoff_dir} carries id {handoff}")
