@@ -20,10 +20,12 @@ never edited in place: a half-edited guard blocks the edit that would finish it 
 """
 
 import os
+import stat
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
-from kgme import events, ledger, loop_outputs, paths
+from kgme import clean_fs, events, ledger, loop_outputs, paths
 from kgme.hooks import common, guard
 
 PROJECT_FLAG = "--project"
@@ -59,7 +61,12 @@ def main(argv: list[str]) -> int:
         human = tuple(hooks["human_paths"])
         handoff = os.environ.get(loop_outputs.ENV_HANDOFF, "")
         loop = loop_outputs.read_outputs(places.scratch)
+        opened, not_opened = read_opened(
+            tool_name, tool_input, root, settings, places, loop, os.environ
+        )
         fences = {
+            "opened": opened,
+            "not_opened": not_opened,
             "human_paths": human,
             "loop": loop,
             "loop_handoff": handoff,
@@ -178,6 +185,90 @@ def _append_intent(
             raise
         summary = common.withheld_call(tool_name, candidates)
         return ledger.append(events.make_event(summary=summary, **fields), dirs)
+
+
+def read_opened(
+    tool_name: str,
+    tool_input: dict,
+    root: Path,
+    settings: dict,
+    places: common.Places,
+    loop: tuple[str, ...] | str | None,
+    environ: Mapping[str, str],
+) -> tuple[Path | None, str]:
+    if not isinstance(loop, tuple) or tool_name not in guard.WRITE_TOOLS:
+        return None, ""
+    named = [tool_input[key] for key in guard.PATH_KEYS if tool_input.get(key)]
+    if len(named) != 1 or not isinstance(named[0], str):
+        return None, "the call does not name one path"
+    human = tuple(settings["hooks"]["human_paths"])
+    spelled = guard.resolve_all([named[0]], root)[0]
+    if not guard.is_human_path(spelled, root, human):
+        return None, ""
+    entry = guard.exact_entry(named[0], root, loop)
+    if entry is None:
+        return None, "the run's Outputs do not name that exact path"
+    if guard.is_never_opened(entry, ("memory", settings["paths"].get("vault", "memory"))):
+        return None, "memory/ stays closed"
+    handoff = environ.get(loop_outputs.ENV_HANDOFF, "")
+    try:
+        problem = _read_level_problem(places, environ.get(loop_outputs.ENV_RUN, ""))
+        problem = problem or _read_path_problem(root, entry)
+        problem = problem or _read_handoff_problem(places.root, settings, handoff, entry)
+    except (clean_fs.Refused, OSError, ValueError) as error:
+        problem = f"{type(error).__name__}: {error}"
+    return (None, problem) if problem else (root / entry, "")
+
+
+def _read_level_problem(places: common.Places, run: str) -> str:
+    notes = [
+        event
+        for event in (ledger.read(places.streams, run_id=run, stream="ledger") if run else [])
+        if event["kind"] == "note" and event["actor"] == "kgme.session"
+    ]
+    if [event["key"] for event in notes] == ["session:loose"]:
+        return ""
+    return "the ledger does not show this run as one loose session"
+
+
+def _read_path_problem(root: Path, entry: str) -> str:
+    current = root
+    for part in Path(entry).parts:
+        here = os.listdir(current) if current.is_dir() else []
+        current = current / part
+        if current.is_symlink():
+            return f"{entry} is a link or lies under one"
+        if part not in here and os.path.lexists(current):
+            return f"{entry} is not spelled as it is on disk"
+    if not os.path.lexists(current):
+        return ""
+    held = current.lstat()
+    if not stat.S_ISREG(held.st_mode):
+        return f"{entry} is not a file"
+    return f"{entry} has a second name on disk" if held.st_nlink != 1 else ""
+
+
+def _read_handoff_problem(main_root: Path, settings: dict, handoff: str, entry: str) -> str:
+    from kgme.frontmatter import parse_frontmatter
+
+    if not loop_outputs.HANDOFF_ID.match(handoff):
+        return "the run names no handoff"
+    folder = paths.handoff_dir(settings, main_root)
+    found = []
+    for path in sorted(folder.glob("*.md")):
+        text = clean_fs.read_regular_bytes(main_root, path).decode("utf-8")
+        if handoff not in text:
+            continue
+        data, _ = parse_frontmatter(text)
+        if data.get("id") == handoff:
+            found.append((data, text))
+    if len(found) != 1:
+        return f"{len(found)} handoffs at the top of docs/handoff/ carry the id {handoff}"
+    data, text = found[0]
+    if data.get("status") != "open" or data.get("from") not in ("cowork", "michou"):
+        return f"{handoff} is {data.get('status')}, from {data.get('from')}"
+    named = loop_outputs.parse_outputs(text)
+    return "" if entry in named else f"{handoff}'s Outputs do not name {entry}"
 
 
 def _flag_value(argv: list[str], flag: str) -> str | None:

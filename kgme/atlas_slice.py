@@ -19,13 +19,18 @@ Side effects: none. Reading the tree is `kgme.atlas_read.run_slice`.
 import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from pathlib import PurePosixPath
 
-from kgme.atlas import TICKED, Node, Source, expand, read_imports
+from kgme.atlas import TICKED, Node, Source, expand, read_imports, safe_frontmatter
 
 RANKS = ("seed", "test", "importer", "import", "document")
 CODE_KINDS = ("module", "job")
 DOCUMENT_KINDS = ("reader", "adr", "handoff")
 EXCLUDED = ("memory/", "logs/")
+RECORDS = ("docs/adr/", "docs/audit/")
+HANDOFFS = "docs/handoff/"
+CLOSED_FOLDERS = ("done", "archive")
+LIVE_STATUS = ("open", "proposed")
 CHARS_PER_TOKEN = 4
 LIST_CAP = 12  # a neighbour's lists, so one block cannot take the budget; a seed's are whole
 WIKILINK = re.compile(r"\[\[([^\]|#]+)\]\]")
@@ -91,6 +96,35 @@ def read_seeds(entries: list[str], nodes: dict[str, Node]) -> list[str]:
                 named.add(node.name)
     by_path = lambda names: sorted(names, key=lambda n: label(nodes[n]))  # noqa: E731
     return by_path(named) + by_path(under - named)
+
+
+def is_history(source: Source) -> bool:
+    if source.path.startswith(RECORDS):
+        return True
+    if not source.path.startswith(HANDOFFS):
+        return False
+    data, _ = safe_frontmatter(source.text)
+    folders = PurePosixPath(source.path).parts[2:-1]
+    return data.get("status") not in LIVE_STATUS or bool(set(folders) & set(CLOSED_FOLDERS))
+
+
+def names_document(text: str, path: str, ident: str) -> bool:
+    ticked = {t for token in TICKED.findall(text) for t in expand(token)}
+    whole = re.search(rf"(?<![\w-]){re.escape(ident)}(?![\w-])", text) if ident else None
+    return path in ticked or whole is not None
+
+
+def read_history(sources: list[Source], tracked: list[str], handoff: str) -> tuple[str, ...]:
+    read = {source.path: source for source in sources}
+    folders = (*RECORDS, HANDOFFS)
+    unread = [Source(p, "") for p in tracked if p.startswith(folders) and p not in read]
+    found = []
+    for source in [*sources, *unread]:
+        if is_history(source):
+            ident = str(safe_frontmatter(source.text)[0].get("id") or "")
+            if not names_document(handoff, source.path, ident):
+                found.append(source.path)
+    return tuple(sorted(found))
 
 
 def read_document_refs(sources: list[Source], nodes: dict[str, Node]) -> dict[str, set[str]]:

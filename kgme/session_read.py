@@ -79,6 +79,16 @@ def read_committed_claude_md(main: Path) -> str:
 
 
 SKILL = "skills/kgme-atlas/SKILL.md"
+RULES = "docs/rules.md"
+
+
+def read_rules(main: Path, topics: tuple[str, ...] = ()) -> tuple[str, str]:
+    from kgme import rules_io
+
+    try:
+        return rules_io.read_carried(main, topics), ""
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return "", f"{type(error).__name__}: {error}"[:200]
 
 
 def read_carried_prompt(
@@ -93,6 +103,13 @@ def read_carried_prompt(
 
     parts = [read_committed_claude_md(main)]
     record: dict = {"carried": ["CLAUDE.md"]}
+    rules_text, rules_error = read_rules(main)
+    if rules_text:
+        parts.append(rules_text)
+        record["carried"].append(RULES)
+        record["rules_sha256"] = sha256_text(rules_text)
+    else:
+        record["rules_error"] = rules_error
     try:
         skill = read_committed(main, SKILL)
     except ValueError:

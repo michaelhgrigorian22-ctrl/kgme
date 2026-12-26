@@ -23,6 +23,7 @@ and the OS-level boundary (HANDOFF-0038) closes it.
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -157,16 +158,38 @@ def is_human_path(path: Path, repo_root: Path, human_paths: tuple[str, ...]) -> 
     file, a directory and everything under it, or a one-level glob over the repository-relative
     path (`docs/*.md`). Paths outside the repository are not human paths; rule 2 has them."""
     try:
-        rel = PurePosixPath(path.relative_to(repo_root).as_posix())
+        rel = PurePosixPath(folded(path.relative_to(repo_root).as_posix()))
     except ValueError:
         return False
-    for entry in human_paths:
+    for entry in map(folded, human_paths):
         if "*" in entry:
             if rel.full_match(entry):
                 return True
         elif rel == PurePosixPath(entry) or PurePosixPath(entry) in rel.parents:
             return True
     return False
+
+
+def folded(path: str) -> str:
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def exact_entry(raw: str, repo_root: Path, entries: tuple[str, ...]) -> str | None:
+    for entry in entries:
+        plain = PurePosixPath(entry)
+        if plain.as_posix() != entry or plain.is_absolute() or ".." in plain.parts:
+            continue
+        if any(mark in entry for mark in "*?[]{}~$"):
+            continue
+        if raw in (entry, f"{repo_root}/{entry}"):
+            return entry
+    return None
+
+
+def is_never_opened(entry: str, closed: tuple[str, ...]) -> bool:
+    inside = PurePosixPath(folded(entry))
+    roots = [PurePosixPath(folded(root)) for root in closed]
+    return any(inside == root or root in inside.parents for root in roots)
 
 
 def is_blocklisted(path: Path, blocklist: list[Path], name_patterns: list[str]) -> bool:
@@ -192,6 +215,8 @@ def decide(
     loop: tuple[str, ...] | str | None = None,
     loop_handoff: str = "",
     loop_dir: Path | None = None,
+    opened: Path | None = None,
+    not_opened: str = "",
 ) -> Decision:
     """The rule (HANDOFF-0028, ADR-013 §2):
 
@@ -243,12 +268,13 @@ def decide(
                 )
     if tool_name in WRITE_TOOLS:
         for path in paths:
-            if is_human_path(path, repo_root, human_paths):
+            if is_human_path(path, repo_root, human_paths) and paths != (opened,):
                 return Decision(
                     False,
                     paths,
                     f"refused: {tool_name} names a human-authored path {path}; show the diff, "
-                    "get approval, apply it through Bash (ADR-004)",
+                    "get approval, apply it through Bash (ADR-004)"
+                    + (f"; not opened: {not_opened}" if not_opened else ""),
                 )
     if tool_name in FILE_TOOLS:
         for path in paths:
