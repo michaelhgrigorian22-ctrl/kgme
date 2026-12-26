@@ -82,6 +82,7 @@ def run(args: argparse.Namespace) -> int:
     """One review cycle on the staged diff (HANDOFF-0029), or a ruling or override event. From a
     worktree it refuses before reading any diff (HANDOFF-0047 review cycle 3 F12)."""
     from kgme import cli, config, ledger, paths, review, review_io, review_run
+    from kgme.checks import before_review
 
     started = datetime.now().astimezone().isoformat(timespec="milliseconds")
     refused = ledger.read_worktree_refusal(paths.root())
@@ -164,6 +165,10 @@ def run(args: argparse.Namespace) -> int:
             print(f"kgme review: {refused}", file=sys.stderr)
             return 2
     if not args.skip_check and not args.dry_run:
+        checked = before_review.read_checked(patch, places.tree)
+        if checked.refusals:
+            print("\n".join(checked.lines()))
+            return before_review.REFUSED
         code, output, tree = review_io.run_make_check(places.tree, since=started)
         if code != 0:
             print(output[-1500:], file=sys.stderr)

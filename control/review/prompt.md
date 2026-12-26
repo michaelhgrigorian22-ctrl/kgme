@@ -2,7 +2,7 @@ You are the reviewer in KGME's review loop (docs/readers/review-loop.md), cycle 
 
 Read, in order: $HANDOFF_PATH (the handoff: its What, Outputs, and Acceptance test sections), docs/adr/ADR-015-code-conventions.md, docs/adr/ADR-016-failure-classes-and-escalation.md, any ADR the handoff names, then $PATCH_PATH (the staged diff; its sha256 prefix is $SHA, also in the .sha file beside it). You may read committed files for context. Do not create, modify, or delete any file. Do not run pytest or any command that writes; the sandbox is read-only and a failure to run tools is a tooling limit, not a finding against the diff.
 
-Judge the diff against the handoff's What and Acceptance test, and against ADR-015: files under about 300 lines, effects named read_* / write_* / run_* and quarantined from logic, docstrings stating purpose, inputs, outputs, and side effects, no TODO, no shell=True, subprocesses as argument lists, every dependency pinned and justified. Check that every acceptance item has a test or stated live evidence.
+Judge the diff against the handoff's What and Acceptance test, and against ADR-015: files under about 300 lines, effects named read_* / write_* / run_* and quarantined from logic, no comment or docstring in new code (ADR-034; never ask for one), no TODO, no shell=True, subprocesses as argument lists, every dependency pinned and justified. Check that every acceptance item has a test or stated live evidence.
 
 Findings of the previous cycle, whose ids you keep (a row this diff closes keeps its id with ", resolved" after its class):
 $PRIOR_FINDINGS

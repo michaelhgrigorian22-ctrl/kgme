@@ -38,4 +38,5 @@ markers = [
     "transient: ADR-016 class; a failure is retried within bounds and never counts as a strike",
     "cosmetic: ADR-016 class; a failure is formatting and is auto-fixed or noted",
     "advisory: ADR-016 class; a failure is a suggestion for the weekly review",
+    "situation(name): the situation of kgme.checks.situations this test covers",
 ]

@@ -1,4 +1,5 @@
 import ast
+import re
 from collections.abc import Iterable, Iterator
 from itertools import takewhile
 
@@ -22,6 +23,9 @@ ASKS = {
 }
 WRITES = ("write_text", "write_bytes", "unlink", "symlink_to", "hardlink_to", "rmdir", "touch")
 MOVES = ("rename", "replace")
+OPENING = ("gzip", "bz2", "lzma", "codecs", "io", "tarfile", "wave", "tokenize")
+NAMED_OPENS = tuple(f"{module}.open" for module in OPENING)
+MODE = re.compile(r"[rwaxbtU+]{1,4}(?:[:|]\w*)?")
 SCREEN = ("_stderr", "_stdout")
 WRITE_CALLS = (
     "os.replace",
@@ -106,15 +110,15 @@ def writes(tree: syntax.Tree, call: ast.Call) -> bool:
     if isinstance(call.func, ast.Attribute) and method in MOVES:
         return len(call.args) == 1 and not call.keywords
     if method == "open":
-        return opens_to_write(call)
+        return opens_to_write(call, syntax.called(tree, call) in NAMED_OPENS)
     return method.startswith("write_") and not method.endswith(SCREEN)
 
 
-def opens_to_write(call: ast.Call) -> bool:
-    position = 0 if isinstance(call.func, ast.Attribute) else 1
+def opens_to_write(call: ast.Call, named: bool) -> bool:
+    position = 1 if named or not isinstance(call.func, ast.Attribute) else 0
     given = [*call.args[position : position + 1], syntax.keywords(call).get("mode")]
     modes = [m.value for m in given if isinstance(m, ast.Constant) and isinstance(m.value, str)]
-    return any(set(mode) & set("wax+") for mode in modes)
+    return any(MODE.fullmatch(mode) and set(mode) & set("wax+") for mode in modes)
 
 
 def in_steps(tree: syntax.Tree) -> Iterator[ast.AST]:

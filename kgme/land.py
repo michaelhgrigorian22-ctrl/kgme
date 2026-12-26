@@ -20,10 +20,13 @@ PROTECTED_FILES = (
     "kgme.toml", "CLAUDE.md", "AGENTS.md", "docs/charter.md", "kgme/approve.py", "kgme/land.py",
     "kgme/land_io.py", "kgme/land_undo.py", "kgme/yes.py", "kgme/yes_io.py", "kgme/policy.py",
     "kgme/loop_outputs.py", "kgme/session.py", "kgme/session_logic.py", "kgme/handoff_open.py",
-    "kgme/review.py",
+    "kgme/review.py", "kgme/gate.py", "kgme/gate_run.py", "kgme/review_run.py",
+    "kgme/review_io.py", "kgme/nous_review.py", "kgme/nous_send.py", "kgme/review_trial.py",
+    "Makefile",
 )  # fmt: skip
 PROTECTED_PREFIXES = (
     "control/", "kgme/hooks/", "kgme/hermes_fence", "kgme/hermes_plugin/", ".claude/", ".codex/",
+    "kgme/checks/",
 )  # fmt: skip
 HELD_WORDS = ("tier1", "budget")
 MERGED = re.compile(r"^proven=(?P<head>[0-9a-f]{12}) merged ")

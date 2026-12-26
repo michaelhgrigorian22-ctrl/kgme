@@ -59,7 +59,9 @@ from kgme import (
     workspace,
 )
 from kgme.adapters import read_adapter
-from kgme.gate import SCOPE_VARIABLE, full_gate, last_seconds
+from kgme.checks import before_review
+from kgme.checks.plan_warnings import read_plan_warnings
+from kgme.gate import SCOPE_VARIABLE, full_gate, last_seconds, trailer
 from kgme.sync_git import run_git
 from kgme.workspace import Task, unit
 
@@ -247,6 +249,10 @@ def run_plan_loop(
         review_io.write_text(folder / f"plan-{cycle}.md", plan)
         tasks = crew.parse_plan(plan)
         tasks = resolve_tasks(tasks, settings)  # harness and model together (F18)
+        warned = "".join(f"{line}\n" for line in read_plan_warnings(tasks, main))
+        if warned:
+            print(f"kgme crew {handoff}: plan {cycle}, warnings that refuse nothing:\n{warned}")
+            review_io.write_text(folder / f"plan-{cycle}-warnings.txt", warned)
         refusals = crew.check_plan(tasks, int(crew_settings["max_width"]), human, patterns, tier1)
         sha = crew.plan_sha(plan)
         if refusals:
@@ -683,6 +689,14 @@ def run_codex_cycle(
     patch = run_git(["diff", "--cached"], ws).stdout
     if not patch.strip():
         return "done", ""  # nothing staged: the loop closes it as ended, no PASS
+    checked = before_review.read_checked(patch, ws)
+    if checked.refusals:
+        said = "\n".join(checked.lines())
+        print(said)
+        count = f"{len(checked.refusals)} failed\n{trailer(0, 'checks')}"
+        if review_run.write_gate(name, 1, count, places, "pair") == 3:
+            return "halted", "the checks halted: their finding count has not fallen"
+        return "again", f"The checks refused the diff before any gate or review:\n{said}"
     code, output, tree = review_io.run_make_check(ws)
     gate = review_run.write_gate(name, code, output, places, "pair", tree)
     if code != 0:
@@ -1269,6 +1283,8 @@ def run_crew_command(args, main: Path, settings: dict) -> int:
         human = tuple(settings["hooks"]["human_paths"])
         patterns = [p[3:] for p in settings["hooks"]["blocklist"] if p.startswith("**/")]
         tier1 = tuple(settings["paths"].get("tier1_paths", []))
+        for line in read_plan_warnings(resolve_tasks(crew.parse_plan(text), settings), main):
+            print(f"warning, refuses nothing: {line}")
         refusals = crew.check_plan(
             resolve_tasks(crew.parse_plan(text), settings),  # as the crew does (cycle 3 F18)
             int(workspace.read_crew(settings)["max_width"]),
