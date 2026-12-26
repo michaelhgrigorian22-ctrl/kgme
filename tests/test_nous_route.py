@@ -300,7 +300,7 @@ def test_the_command_refuses_the_builder_before_its_gate(
 
 @pytest.mark.blocking
 @pytest.mark.parametrize("name", [
-    "nous:", "nous", "NOUS:-t", "nous:a b", "nous:" + "x" * 60, "nous :z-ai/glm-9", " nous:glm-9",
+    "nous:", "nous", "NOUS:-t", "nous:a b", "nous:" + "x" * 60, "nous :acme/far-9", " nous:far-9",
 ])  # fmt: skip
 def test_a_name_that_is_no_model_is_refused_before_anything(
     fx: toy.Fixture, hermes: Hermes, monkeypatch, capsys, name: str
