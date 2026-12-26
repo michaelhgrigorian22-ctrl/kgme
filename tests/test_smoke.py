@@ -14,6 +14,10 @@ import pytest
 from kgme import cli, config, paths
 
 SETTINGS = config.read_config()
+CHECK_LINE = (
+    "\tuv run python -P -m kgme.gate_run $(if $(GATE_SCOPE),--scope $(GATE_SCOPE)) "
+    '-- pytest -q tests -m "not agents" --ignore-glob="tests/test_design_*.py"'
+)
 
 
 @pytest.mark.blocking
@@ -21,6 +25,13 @@ def test_root_holds_config_and_package() -> None:
     root = paths.root()
     assert config.config_path().is_file()
     assert (root / "kgme" / "__init__.py").is_file()
+
+
+@pytest.mark.blocking
+def test_make_check_runs_the_tests_by_this_exact_line() -> None:
+    text = (paths.root() / "Makefile").read_text(encoding="utf-8")
+    recipe = text.partition("\ncheck:\n")[2].partition("\n\n")[0]
+    assert [ln for ln in recipe.splitlines() if "pytest" in ln] == [CHECK_LINE]
 
 
 @pytest.mark.blocking
