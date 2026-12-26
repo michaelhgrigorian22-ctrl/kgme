@@ -11,7 +11,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from kgme import cheap, crew, events, land, ledger, loop_outputs, paths, review, session, workspace
+from kgme import (
+    cheap,
+    crew,
+    diff_lane,
+    events,
+    land,
+    ledger,
+    loop_outputs,
+    nous_worker,
+    paths,
+    review,
+    session,
+    workspace,
+)
 from kgme.sync_git import run_git
 
 ACTOR = "kgme.worker_lane"
@@ -155,8 +168,16 @@ def lane_runs(found: list[dict], job: str) -> list[tuple[dict, dict | None]]:
     return [(e, ends.get(e["id"])) for e in mine if e["kind"] == "intent"]
 
 
+def used_no_token(end: dict) -> bool:
+    got = MEASURED.match(end["summary"])
+    return got is not None and got["tokens"] == "0"
+
+
 def spent(runs: list[tuple[dict, dict | None]]) -> list[dict]:
-    return [start for start, end in runs if end is None or end["class"] == "blocking"]
+    return [
+        start for start, end in runs
+        if end is None or (end["class"] == "blocking" and not used_no_token(end))
+    ]  # fmt: skip
 
 
 def count_tokens(stdout: str) -> str:
@@ -165,6 +186,19 @@ def count_tokens(stdout: str) -> str:
         return str(sum(v for k, v in usage.items() if k.endswith("_tokens")))
     except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         return "-"
+
+
+def unanswered(stdout: str) -> str:
+    try:
+        result = json.loads(stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return ""
+    if not isinstance(result, dict):
+        return ""
+    tokens, failed = count_tokens(stdout), result.get("is_error") is True
+    if tokens == "0" or (failed and tokens == "-"):
+        return f"no token was used, api_error_status={result.get('api_error_status')}"
+    return ""
 
 
 def run_home(lane: Lane, patch: Path, run_acceptance: Callable[[], int]) -> str:
@@ -207,7 +241,22 @@ def run_worker(
         return "", f"{type(error).__name__}: {error}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "session.json").write_text(done.stdout or "", encoding="utf-8")
-    return done.stdout or "", ""
+    said = done.stdout or ""
+    absent = unanswered(said)
+    return said, f"{absent}, exit {done.returncode}" if absent else ""
+
+
+def read_nous_job(
+    key: str, lane: Lane, main: Path, settings: dict, run: str, export: Path, dirs: ledger.Dirs
+) -> nous_worker.Job:
+    return nous_worker.Job(
+        model=review.nous_model(key), unit=lane.unit, prompt=lane.prompt,
+        shown=tuple(dict.fromkeys((*lane.outputs, *lane.closed))), export=export, tree=lane.tree,
+        out=paths.scratch_dir(settings, main) / "cheap" / run, run=run, dirs=dirs,
+        places=nous_worker.read_places(main, lane.tree, settings, dirs),
+        excluded=(*cheap.EXCLUDED, *diff_lane.tier1_prefixes(settings, main)),
+        refused=lambda path: bool(refused_paths({path: ""}, lane.outputs, lane.closed)),
+    )  # fmt: skip
 
 
 def run_task(
@@ -219,6 +268,7 @@ def run_task(
     run_claude: Callable = subprocess.run,
 ) -> int:
     run = events.new_ulid()
+    remote = review.route_for(key) == review.NOUS_ROUTE
     try:
         main = ledger.read_main_checkout(base)
         dirs = ledger.read_base_dirs(settings, main)
@@ -232,6 +282,9 @@ def run_task(
                 f"{lane.unit} has had {len(tries)} tries; a strong builder takes it, with the "
                 f"last patch and the output beside it: {kept[-1]}"
             )
+        if remote:
+            places = nous_worker.read_places(main, lane.tree, settings, dirs)
+            nous_worker.check_model(review.nous_model(key), places)
         denied = cheap.read_denied_roots(settings, main)
         mains = [main.resolve(), paths.root().resolve()]
 
@@ -244,25 +297,44 @@ def run_task(
         if status < 0 or output.startswith(NOT_RUN):
             raise ValueError(f"`{lane.acceptance}` did not run: {output[:200]}")
         export, exported = cheap.write_export(main, settings, run, lane.head)
-        launch, record = cheap.read_cheap_launch(
-            key, lane.acceptance, base, settings, run, export, lane.prompt
-        )
-        record |= {"unit": lane.unit, "head": lane.head, "export_tree": exported}
-        env = session.write_start(record, launch, base, settings, run, dirs)
+        model, fenced = key, denied
+
+        def run_export() -> tuple[int, str]:
+            return cheap.run_red(export, mains, settings, lane.acceptance, fenced)
+
+        if remote:
+            fenced = [*denied, *nous_worker.read_others(export, lane.tree)]
+            status, output = run_export()
+            if status == 0 or output.startswith(NOT_RUN):
+                raise ValueError(f"`{lane.acceptance}` is not red in the export: {output[:200]}")
+            work = read_nous_job(key, lane, main, settings, run, export, dirs)
+            text = nous_worker.read_text(work, output)
+        else:
+            launch, record = cheap.read_cheap_launch(
+                key, lane.acceptance, base, settings, run, export, lane.prompt
+            )
+            record |= {"unit": lane.unit, "head": lane.head, "export_tree": exported}
+            env = session.write_start(record, launch, base, settings, run, dirs)
+            model = record["model"]
     except FAILURES as error:
         print(f"kgme session: {error}", file=sys.stderr)
         return 2
-    out, model, count = folder / run, record["model"], len(tries) + 1
+    out, count = folder / run, len(tries) + 1
     intent = ledger.append(events.make_event(
         source="kgme", actor=ACTOR, kind="intent", job=job, key=f"{job}:{run}", run_id=run,
         summary=events.clip(events.redact(f"lane {lane.unit} try={count} model={model}")),
     ), dirs)  # fmt: skip
     began = time.monotonic()
-    said, absent = run_worker(lane, launch, export, env, out, run_claude)
+    if remote:
+        built = nous_worker.run_rounds(work, text, output, run_export)
+        tokens, absent, note = built.tokens(), built.absent, built.note
+    else:
+        said, absent = run_worker(lane, launch, export, env, out, run_claude)
+        tokens, note = count_tokens(said), ""
     reason = absent
     if not absent:
         try:
-            fix = cheap.write_fix(export, main, settings, run, lane.acceptance, denied)
+            fix = cheap.write_fix(export, main, settings, run, lane.acceptance, fenced)
 
             def run_kept() -> int:
                 code, text = run_acceptance()
@@ -270,7 +342,7 @@ def run_task(
                 return code
 
             if fix["red_status"] != 0:
-                reason = f"red in the export, exit {fix['red_status']}"
+                reason = f"red in the export, exit {fix['red_status']}{'; ' if note else ''}{note}"
             else:
                 reason = run_home(lane, main / fix["patch"], run_kept)
         except FAILURES as error:
@@ -278,7 +350,7 @@ def run_task(
     word = "not started" if absent else "red" if reason else "green"
     summary = (
         f"lane {lane.unit} try={count} model={model} seconds={time.monotonic() - began:.0f} "
-        f"tokens={count_tokens(said)} {word}{': ' if reason else ''}{reason}"
+        f"tokens={tokens} {word}{': ' if reason else ''}{reason}"
     )
     ledger.append(events.make_event(
         source="kgme", actor=ACTOR, kind="outcome", job=job, key=f"{job}:{run}", run_id=run,
