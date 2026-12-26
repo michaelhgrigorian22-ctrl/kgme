@@ -30,6 +30,7 @@ PLACEHOLDERS = (OUTPUTS, EDIT_OUTPUTS, GIT_ADD_OUTPUTS, GIT_COMMIT_OUTPUTS)
 # The only extra arguments a level takes, with how many values each: output shape, never
 # permission, settings, model, workspace, or caps (review cycle 1 F2).
 EXTRA_FLAGS = {"--verbose": 0, "--output-format": 1, "--input-format": 1}
+FILES_WITHOUT_SUFFIX = ("Makefile",)
 AUTHORS = ("cowork", "michou")
 PROJECT_DIR = "$CLAUDE_PROJECT_DIR"
 
@@ -80,6 +81,8 @@ def render(
 def is_folder(entry: str) -> bool:
     """Pure: an Outputs entry names a folder when it ends with `/` or has no suffix; the
     renderer's git rules and a builder's commands share this one test (cycle 6 F24)."""
+    if entry.rpartition("/")[2] in FILES_WITHOUT_SUFFIX:
+        return False
     return entry.endswith("/") or not Path(entry).suffix
 
 
