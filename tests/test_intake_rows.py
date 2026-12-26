@@ -27,6 +27,12 @@ BAD_NOTES = {
     "due is empty": "ask work  m2 Bad row",
     "dropped item with a bad due": "drop work Friday m2 Bad row",
 }
+BAD_TIMES = {
+    "no offset": "2026-10-20T17:00",
+    "no offset, with seconds": "2026-10-20T17:00:00",
+    "small t": "2026-10-20t17:00-07:00",
+    "underscore in place of the T": "2026-10-20_17:00-07:00",
+}
 BAD_CHOICES = {
     "one word": "intake",
     "no text": "",
@@ -34,6 +40,7 @@ BAD_CHOICES = {
     "status in place of the route": "intake filed i1",
 }
 bad_notes = pytest.mark.parametrize("summary", BAD_NOTES.values(), ids=BAD_NOTES.keys())
+bad_times = pytest.mark.parametrize("due", BAD_TIMES.values(), ids=BAD_TIMES.keys())
 bad_choices = pytest.mark.parametrize("summary", BAD_CHOICES.values(), ids=BAD_CHOICES.keys())
 
 
@@ -196,6 +203,44 @@ def test_restore_skips_and_counts_a_bad_item_note_and_restores_the_good_ones(sum
 
 
 @pytest.mark.blocking
+@bad_times
+def test_item_from_note_raises_value_error_on_a_time_with_no_t_or_no_offset(due: str) -> None:
+    found = refusal(lambda text: intake_extract.item_from_note(text, AT), f"ask work {due} m2 Bad")
+    assert found is not None, (
+        f"item_from_note accepted the due {due!r}: a due time needs a capital T and an offset "
+        "such as -07:00, and datetime.fromisoformat alone does not check either"
+    )
+
+
+@pytest.mark.blocking
+@bad_times
+def test_restore_skips_and_counts_a_note_whose_time_has_no_t_or_no_offset(due: str) -> None:
+    rows = [item_row("i1", GOOD), item_row("i2", f"ask work {due} m2 Bad"), item_row("i3", GOOD)]
+    state = survived(intake_file.restore, empty_state(), rows)
+    assert list(state["items"]) == ["i1", "i3"], f"the row with the due {due!r} must be left out"
+    assert state.get("skipped") == 1, "restore puts the count of bad rows in state['skipped']"
+
+
+@pytest.mark.blocking
+@pytest.mark.parametrize("due", ["2026-10-20T17:00+00:00", "2026-10-20T17:00Z"])
+def test_item_from_note_reads_a_time_whose_offset_is_zero(due: str) -> None:
+    item = survived(intake_extract.item_from_note, f"ask work {due} m1 Essay", AT)
+    assert item["due"] == due, "an offset of zero is an offset; compare utcoffset() with None"
+
+
+@pytest.mark.blocking
+@bad_notes
+def test_a_bad_item_note_is_not_counted_when_its_item_is_already_there(summary: str) -> None:
+    state = state_with("i1")
+    before = copy.deepcopy(state["items"])
+    survived(intake_file.restore, state, [item_row("i1", summary)])
+    assert state["items"] == before, "a note never changes an item that is already in the state"
+    assert state.get("skipped", 0) == 0, (
+        "first check whether the item is already in the state, and only then parse its note"
+    )
+
+
+@pytest.mark.blocking
 def test_restore_notes_returns_how_many_it_skipped() -> None:
     rows = [item_row("i1", GOOD), item_row("i2", "ask"), item_row("i3", "send work - m3 Bad")]
     notes = {row["key"]: row for row in rows}
@@ -232,6 +277,30 @@ def test_restore_skips_and_counts_a_bad_choice_and_leaves_the_item_as_it_was(sum
     assert state["items"]["i2"]["status"] == "asked", "the good choice after it is still applied"
     assert state["dropped"] == [], "a skipped choice is not listed as dropped"
     assert state.get("skipped") == 1, "restore puts the count of bad rows in state['skipped']"
+
+
+@pytest.mark.blocking
+@bad_choices
+@pytest.mark.parametrize("status", ["unknown", "asked", "filed", "dropped"])
+def test_a_bad_choice_is_not_counted_when_its_item_does_not_wait(status: str, summary: str) -> None:
+    state = state_with("i2") if status == "unknown" else state_with("i1", "i2")
+    if status != "unknown":
+        state["items"]["i1"]["status"] = status
+    before = copy.deepcopy(state["items"])
+    survived(intake_file.restore, state, choice_rows("i1", summary))
+    assert state["items"] == before, "a choice changes only an item that is pending"
+    assert state.get("skipped", 0) == 0, (
+        "first check that the item is known and pending, and only then parse the choice"
+    )
+
+
+@pytest.mark.blocking
+@bad_choices
+def test_a_bad_choice_after_a_good_one_for_the_same_item_is_not_counted(summary: str) -> None:
+    rows = [*choice_rows("i1", "intake ask i1"), *done_rows("intake:tell:i1", summary, "c2")]
+    state = survived(intake_file.restore, state_with("i1"), rows)
+    assert state["items"]["i1"]["status"] == "asked", "the good choice stays applied"
+    assert state.get("skipped", 0) == 0, "the good choice came first, so the item is not pending"
 
 
 @pytest.mark.blocking
