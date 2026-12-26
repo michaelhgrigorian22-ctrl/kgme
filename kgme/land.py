@@ -50,6 +50,7 @@ class Pass:
     audit: str
     reason: str
     at: str = ""
+    route: str = review.BEFORE_ROUTES
 
 
 def started_models(events: list[dict]) -> dict[str, list[str]]:
@@ -190,6 +191,9 @@ def pass_reason(
         return "its review intent is not on record"
     if not reviewer:
         return "its reviewer is not named"
+    route = review.route_of(intent.get("summary") or "")
+    if route != review.NOUS_ROUTE and not review.saw_tree(route):
+        return f"its route {route} is unknown"
     if not built or UNKNOWN in built:
         return f"the builder model of {unit} is unknown"
     same = [b for b in built if same_model(reviewer, b)]
@@ -216,7 +220,8 @@ def passes(events: list[dict], builders: dict[str, tuple[str, ...]]) -> list[Pas
             reason = pass_reason(intent, reviewer, built, green, unit)
             found.append(
                 Pass(unit, sha["sha"][:SHA_CHARS] if sha else "", reviewer, ",".join(built),
-                     audit["audit"] if audit else "", reason, event["id"])
+                     audit["audit"] if audit else "", reason, event["id"],
+                     review.route_of((intent or {}).get("summary") or ""))
             )  # fmt: skip
     return found
 
@@ -259,14 +264,21 @@ def full_covers(
     return covers
 
 
+def saw_tree(found: list[Pass]) -> bool:
+    return all(review.saw_tree(p.route) for p in found)
+
+
 def two_covers(covers: dict[str, list[Pass]]) -> dict[str, list[Pass]]:
     for one, other in itertools.combinations(covers, 2):
-        if not same_model(one, other):
+        if not same_model(one, other) and (saw_tree(covers[one]) or saw_tree(covers[other])):
             return {one: covers[one], other: covers[other]}
     return {}
 
 
 def missing_cover(covers: dict[str, list[Pass]]) -> str:
+    if covers and not any(saw_tree(found) for found in covers.values()):
+        named = ", ".join(covers)
+        return f"{named} passed it whole, and safety code needs one more that saw the tree"
     has = f"{next(iter(covers))} passed it whole" if covers else "no one model passed it whole"
     return f"{has}, and safety code needs two models that are not the builder"
 
@@ -372,7 +384,8 @@ def sheet_text(
     guarded = set(protected(changed))
     files = [f"- `{p}`{' (safety code)' if p in guarded else ''}" for p in changed]
     named = [
-        f"- {reviewer}: PASS in {', '.join(dict.fromkeys(p.audit for p in found))}"
+        f"- {reviewer}{'' if saw_tree(found) else ' (saw the patch, not the tree)'}: PASS in "
+        f"{', '.join(dict.fromkeys(p.audit for p in found))}"
         for reviewer, found in covers.items()
     ]
     built = ", ".join(dict.fromkeys(p.builder for found in covers.values() for p in found))

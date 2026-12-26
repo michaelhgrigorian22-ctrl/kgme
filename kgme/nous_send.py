@@ -76,16 +76,35 @@ def parse_stream(stdout: str, model: str) -> str:
     return reply
 
 
-def run_hermes(argv: list[str], folder: Path) -> str:
+def parse_tokens(stdout: str) -> int | None:
+    for line in stdout.split("\n"):
+        try:
+            found = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(found, dict) and found.get("type") == "result":
+            tokens = found.get("tokens")
+            total = tokens.get("total") if isinstance(tokens, dict) else None
+            return total if type(total) is int and total >= 0 else None
+    return None
+
+
+def check_seconds(value: object) -> int:
+    if type(value) is not int or value <= 0:
+        raise ValueError("[providers] nous_timeout_seconds is no count of seconds; nothing is sent")
+    return value
+
+
+def run_hermes(argv: list[str], folder: Path, seconds: int) -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "KGME_LOOP"))}
     with subprocess.Popen(
         argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         cwd=folder, env=env, start_new_session=True,
     ) as process:  # fmt: skip
         try:
-            out, err = process.communicate(timeout=TIMEOUT_SECONDS)
+            out, err = process.communicate(timeout=seconds)
         except subprocess.TimeoutExpired:
-            raise TimeoutError(f"hermes timed out after {TIMEOUT_SECONDS} seconds") from None
+            raise TimeoutError(f"hermes timed out after {seconds} seconds") from None
         finally:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
@@ -106,12 +125,19 @@ def read_temp_base() -> Path:
     return base
 
 
-def send(model: str, text: str) -> str:
+def send_counted(model: str, text: str) -> tuple[str, int | None]:
     check_name("model", model)
-    profile = config.read_config().get("providers", {}).get("nous_profile", PROFILE)
+    providers = config.read_config().get("providers", {})
+    profile = providers.get("nous_profile", PROFILE)
+    seconds = check_seconds(providers.get("nous_timeout_seconds", TIMEOUT_SECONDS))
     with tempfile.TemporaryDirectory(prefix="kgme-nous-", dir=read_temp_base()) as name:
         folder = Path(name)
         query = folder / QUERY_FILE
         argv = build_argv(profile, model, query)
         query.write_bytes(text.encode("utf-8"))
-        return parse_stream(run_hermes(argv, folder), model)
+        stdout = run_hermes(argv, folder, seconds)
+        return parse_stream(stdout, model), parse_tokens(stdout)
+
+
+def send(model: str, text: str) -> str:
+    return send_counted(model, text)[0]

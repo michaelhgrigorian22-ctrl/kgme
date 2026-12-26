@@ -2,6 +2,10 @@ import argparse
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from kgme.review_io import Places
 
 ORDER = 100
 CLASSES = ("blocking", "transient", "cosmetic", "advisory")
@@ -46,6 +50,32 @@ def add_parser(subcommands: argparse._SubParsersAction) -> None:
     arbitrate.add_argument("--handoff", required=True)
     arbitrate.add_argument("--finding", required=True, help="the finding id, e.g. F2")
     arbitrate.add_argument("--argument", help="a file holding the builder's argument")
+    trial = review_actions.add_parser("trial", help="measure a reviewer on recorded diffs")
+    trial.add_argument("--reviewer", required=True, help="a model id, or nous:<model>")
+    trial.add_argument("--cases", required=True, help="a TOML file of [[case]] tables")
+
+
+def read_nous_refusal(
+    unit: str, reviewer: str, patch: str, settings: dict, places: "Places"
+) -> str:
+    from kgme import crew, land_io, ledger, nous_review, review
+
+    model = review.nous_model(reviewer)
+    try:
+        nous_review.read_text_to_send(model, unit, patch, places)
+    except ValueError as error:
+        return str(error)
+    if not review.recorded_whole(review.intent_line(unit, 1, "0" * 16, reviewer), reviewer):
+        return review.NOT_RECORDED
+    handoff, task = crew.split_unit(unit)
+    branch = f"crew/{handoff}/{task}" if task else crew.integration_branch(handoff)
+    recorded = ledger.read(places.dirs, stream="ledger")
+    built = land_io.read_builders(settings, places.root, recorded, branch).get(unit, ())
+    own = land_io.read_unit_record(settings, places.root, unit) or {}
+    for builder in dict.fromkeys([*built, str(own.get("model") or "")]):
+        if builder and review.same_model(reviewer, builder):
+            return f"the reviewer {reviewer} is the builder {builder}"
+    return ""
 
 
 def run(args: argparse.Namespace) -> int:
@@ -59,6 +89,10 @@ def run(args: argparse.Namespace) -> int:
         print(f"kgme review: {refused}", file=sys.stderr)
         return 2
 
+    if args.action == "trial":
+        from kgme.commands import review_trial
+
+        return review_trial.run_named(args.reviewer, args.cases)
     settings = config.read_config()
     workspace = cli.read_review_workspace(args.workspace, settings)
     if isinstance(workspace, str):
@@ -103,7 +137,9 @@ def run(args: argparse.Namespace) -> int:
     if not args.handoff:
         print("kgme review: --handoff is required", file=sys.stderr)
         return 2
-    refused = cli.read_reviewer_refusal(settings)
+    model = args.reviewer or settings["models"]["reviewer"]
+    through_nous = review.route_for(model) == review.NOUS_ROUTE
+    refused = None if through_nous and args.reviewer else cli.read_reviewer_refusal(settings)
     if refused:
         print(f"kgme review: {refused}", file=sys.stderr)
         return 2
@@ -116,7 +152,11 @@ def run(args: argparse.Namespace) -> int:
         return 2
     # the settled rulings this cycle knew before its gate, named in its intent (cycle 2 F8)
     seen = review.loop_state(review_io.read_handoff_events(args.handoff, places.dirs)).rulings
-    model = args.reviewer or settings["models"]["reviewer"]
+    if through_nous:
+        refused = read_nous_refusal(args.handoff, model, patch, settings, places)
+        if refused:
+            print(f"kgme review: {refused}", file=sys.stderr)
+            return 2
     if args.second:
         known = review_io.read_handoff_events(args.handoff, places.dirs)
         refused = review.second_refusal(known, review_io.sha256_text(patch), model)

@@ -24,7 +24,8 @@ seen = {{
 }}
 pathlib.Path({seen!r}).write_text(json.dumps(seen))
 if {child!r}:
-    subprocess.Popen(["sleep", "30"])
+    grandchild = subprocess.Popen(["sleep", "30"])
+    pathlib.Path({seen!r} + ".pid").write_text(str(grandchild.pid))
 time.sleep({sleep!r})
 sys.stderr.write({err!r})
 sys.stdout.buffer.write(pathlib.Path({stream!r}).read_bytes())
@@ -85,6 +86,20 @@ class Stub:
 
     def left(self) -> list[str]:
         return os.listdir(self.temp)
+
+    def grandchild(self) -> int:
+        return int(Path(f"{self.seen_path}.pid").read_text())
+
+
+def is_gone(pid: int, seconds: float = 10) -> bool:
+    ends = time.monotonic() + seconds
+    while time.monotonic() < ends:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
 
 
 @pytest.fixture
@@ -234,12 +249,14 @@ def test_a_rate_limit_is_named_so_the_ledger_can_class_it(stub: Stub) -> None:
 
 @pytest.mark.blocking
 def test_a_timeout_ends_the_children_and_leaves_no_folder(stub: Stub, monkeypatch) -> None:
-    monkeypatch.setattr(nous_send, "TIMEOUT_SECONDS", 2)
+    settings = {"providers": {"nous_timeout_seconds": 3}}
+    monkeypatch.setattr(nous_send.config, "read_config", lambda *a, **k: settings)
     stub.write(CLEAN, sleep=30, child=True)
     started = time.monotonic()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError, match="3 seconds"):
         nous_send.send(MODEL, TEXT)
-    assert time.monotonic() - started < 15
+    assert time.monotonic() - started < 20
+    assert is_gone(stub.grandchild())
     assert stub.left() == []
 
 
@@ -257,6 +274,43 @@ def test_a_folder_inside_a_repository_is_refused(stub: Stub) -> None:
     with pytest.raises(ValueError, match="repository"):
         nous_send.send(MODEL, TEXT)
     assert not stub.seen_path.exists() and stub.left() == []
+
+
+@pytest.mark.blocking
+def test_the_time_limit_without_the_key_is_todays(stub: Stub, monkeypatch) -> None:
+    given: list[int] = []
+    real = nous_send.run_hermes
+
+    def run(argv: list[str], folder: Path, seconds: int) -> str:
+        given.append(seconds)
+        return real(argv, folder, seconds)
+
+    monkeypatch.setattr(nous_send, "run_hermes", run)
+    nous_send.send(MODEL, TEXT)
+    settings = {"providers": {"nous_timeout_seconds": 90}}
+    monkeypatch.setattr(nous_send.config, "read_config", lambda *a, **k: settings)
+    nous_send.send(MODEL, TEXT)
+    assert given == [600, 90]
+
+
+@pytest.mark.blocking
+@pytest.mark.parametrize("value", [0, -5, True, 1.5, "600", None, []])
+def test_a_time_limit_that_is_no_count_of_seconds_sends_nothing(
+    stub: Stub, monkeypatch, value: object
+) -> None:
+    settings = {"providers": {"nous_timeout_seconds": value}}
+    monkeypatch.setattr(nous_send.config, "read_config", lambda *a, **k: settings)
+    with pytest.raises(ValueError, match="nous_timeout_seconds"):
+        nous_send.send(MODEL, TEXT)
+    assert not stub.seen_path.exists() and stub.left() == []
+
+
+@pytest.mark.advisory
+def test_the_tokens_come_from_the_result_line(stub: Stub) -> None:
+    assert nous_send.send_counted(MODEL, TEXT) == (REPLY, 10)
+    for tokens in (None, 5, {}, {"total": "10"}, {"total": True}, {"total": -1}):
+        stub.write(stream(system(), words(), result(tokens=tokens)))
+        assert nous_send.send_counted(MODEL, TEXT) == (REPLY, None)
 
 
 @pytest.mark.blocking

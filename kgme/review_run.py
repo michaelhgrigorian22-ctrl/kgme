@@ -32,7 +32,17 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from kgme import events, gate, ledger, review, review_io, review_parse, review_text
+from kgme import (
+    config,
+    events,
+    gate,
+    ledger,
+    nous_review,
+    review,
+    review_io,
+    review_parse,
+    review_text,
+)
 from kgme.review_io import Places, read_places  # noqa: F401 - the CLI reaches them here
 
 ATTEMPTS = 3
@@ -44,6 +54,9 @@ TEXT_FIELDS = ("option", "reason")
 ARBITER_REPLY = re.compile(r"\{[^{}]*\"class\"[^{}]*\}", re.S)
 # the whole diff goes to the arbiters; one too large for a brief is refused, never cut (F9)
 DIFF_IN_BRIEF_CHARS = 400_000
+UNCOUNTED = "UNCOUNTED"
+TREE_RUN = "via `codex exec --json -s read-only`"
+PATCH_RUN = "via Hermes (route `nous`), which saw the patch and the handoff, not the tree"
 SECOND_DISPOSITIONS = (
     "None. This diff already has a PASS, and this is an independent second review by another "
     "model: judge the whole diff. Finding ids already ruled on, never to be reused: "
@@ -84,21 +97,27 @@ def run_reviewer_attempts(
     intent_id: str,
     cycle: int,
     backoff: tuple[int, ...],
+    run_other: Callable[[], tuple[int, str, str]] | None = None,
 ) -> tuple[review_parse.Parsed | None, str]:
     """Up to `ATTEMPTS` reviewer runs. Every failed attempt is a transient outcome that
     references the intent; exhaustion is a blocking error outcome that closes it."""
     for attempt in range(1, ATTEMPTS + 1):
-        code, text, stderr = review_io.run_reviewer(
-            prompt,
-            model,
-            places.tree,
-            review_io.unit_file(places.scratch, handoff, "-out.md"),
-            review_io.unit_file(places.scratch, handoff, "-out.jsonl"),
-        )
+        if run_other is not None:
+            code, text, stderr = run_other()
+        else:
+            code, text, stderr = review_io.run_reviewer(
+                prompt,
+                model,
+                places.tree,
+                review_io.unit_file(places.scratch, handoff, "-out.md"),
+                review_io.unit_file(places.scratch, handoff, "-out.jsonl"),
+            )
         parsed = review_parse.parse_review(text)
         if code == 0 and parsed.parseable:
             return parsed, text
-        if code == 124:
+        if run_other is not None:
+            reason = stderr or f"reviewer text not accepted: {parsed.problem}"
+        elif code == 124:
             reason = "reviewer timed out"
         elif code == 0 and text.strip():
             reason = f"reviewer text not accepted: {parsed.problem}"
@@ -205,6 +224,22 @@ def run_cycle(
     )
     if contract:
         prompt = contract.rstrip("\n") + "\n\n" + prompt
+    run_other = None
+    if review.route_for(model) == review.NOUS_ROUTE:
+        named = review.nous_model(model)
+        asked = nous_review.Asked(cycle, prior, dispositions)
+        try:
+            prompt = nous_review.read_text_to_send(named, handoff, patch_text, places, asked)
+        except ValueError as error:
+            print(f"kgme review: {error}")
+            return 2
+        if not review.recorded_whole(review.intent_line(handoff, cycle, sha, model), model):
+            print(f"kgme review: {review.NOT_RECORDED}")
+            return 2
+
+        def run_other() -> tuple[int, str, str]:
+            return nous_review.run_attempt(named, handoff, patch_text, places, asked)
+
     if dry_run:
         print(
             f"dry run: {handoff} cycle {cycle}, diff {sha[:16]}, reviewer {model}; nothing written"
@@ -225,7 +260,7 @@ def run_cycle(
             handoff,
             key,
             parent,
-            f"review:{handoff} cycle {cycle} sha={sha[:16]} reviewer={model}"
+            f"{review.intent_line(handoff, cycle, sha, model)}"
             f"{review.SECOND_TOKEN if second else ''} ruled={','.join(known) or '-'}",
         ),
         places.dirs,
@@ -233,7 +268,7 @@ def run_cycle(
     parent = parent or intent_id
     write_evidence(places, handoff, intent_id, patch_text, dispositions)
     parsed, raw = run_reviewer_attempts(
-        prompt, model, places, handoff, key, parent, intent_id, cycle, backoff
+        prompt, model, places, handoff, key, parent, intent_id, cycle, backoff, run_other
     )
     if parsed is None:
         print("reviewer tooling exhausted; recorded, not counted; run again later")
@@ -270,10 +305,18 @@ def run_cycle(
     audit_id = audit_ids.run_reserve(places)
     number = int(audit_id.removeprefix("AUDIT-"))
     audit_path = places.audit_dir / f"{audit_id}-review-{handoff.lower()}-cycle-{cycle}.md"
+    counted = verdict_word != "PASS" or review.pass_counts(model, config.read_config())
     audit_body = review_text.audit_text(
-        number, handoff, cycle, sha, model, findings, verdict_word, raw
+        number, handoff, cycle, sha, model, findings, verdict_word if counted else UNCOUNTED, raw
     )
+    if run_other is not None:
+        audit_body = audit_body.replace(TREE_RUN, PATCH_RUN, 1)
     review_io.write_text(audit_path, audit_body)
+    if not counted:
+        said = review.uncounted_line(handoff, cycle, sha, model, audit_id)
+        write_uncounted(places, handoff, sha, parent, intent_id, said)
+        print(f"NOT COUNTED: {review_io.shown(audit_path, places.root)}: {said}")
+        return 1
     write_findings(places, handoff, intent_id, audit_body)
     payload_ref, digest = review_io.write_payload(
         places.payloads,
@@ -311,6 +354,19 @@ def run_cycle(
         return 0 if verdict_word == "PASS" else 1
     write_halt(handoff, state, findings, arbiter, places, audit_path, f"cycle {cycle}", audit_id)
     return 3
+
+
+def write_uncounted(
+    places: Places, handoff: str, sha: str, parent: str, intent_id: str, said: str
+) -> None:
+    unit = f"{handoff}:{sha[:16]}"
+    note = _event("note", handoff, f"uncounted:{unit}", parent, said, class_="advisory")
+    close = _event(
+        "outcome", handoff, f"review:{unit}", parent, said, status="refused", class_="advisory",
+        ref=intent_id,
+    )  # fmt: skip
+    ledger.append(note, places.dirs)
+    ledger.append(close, places.dirs)
 
 
 def write_halt(

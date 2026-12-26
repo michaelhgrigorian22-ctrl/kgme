@@ -24,6 +24,13 @@ AUDIT_TOKEN = re.compile(r"audit=(?P<audit>AUDIT-\d{4})")
 SHA_TOKEN = re.compile(r"\bsha=(?P<sha>[0-9a-f]{6,})")
 RULED_TOKEN = re.compile(r"\bruled=(?P<ids>[F0-9,]+|-)")
 REVIEWER_TOKEN = re.compile(r"\breviewer=(?P<model>\S+)")
+ROUTE_TOKEN = re.compile(r"\sroute=(?P<route>\S+)")
+NOUS_ROUTE = "nous"
+BEFORE_ROUTES = ""
+TREE_ROUTES = (BEFORE_ROUTES, "claude", "codex")
+NAME_PARTS = re.compile(r"[a-z]+|\d+")
+ALIAS_WORDS = {"latest"}
+NOT_RECORDED = "the ledger cannot hold this reviewer's name whole; nothing is sent"
 SECOND_TOKEN = " second=yes"
 FAILING_TOKEN = re.compile(r"\bfailing=(?P<count>\d+)")
 TREE_CHARS = 32
@@ -110,9 +117,69 @@ def gate_summary(handoff: str, code: int, failing: int, tree: str = "") -> str:
     return f"{line} tree={tree[:TREE_CHARS]}" if tree else line
 
 
+def core_name(name: str) -> str:
+    folded = name.casefold()
+    own = folded.removeprefix(f"{NOUS_ROUTE}:").rpartition("/")[2].partition(":")[0]
+    return own or folded
+
+
 def same_model(one: str, other: str) -> bool:
     a, b = one.casefold(), other.casefold()
-    return a in b or b in a
+    if a in b or b in a:
+        return True
+    parts = [NAME_PARTS.findall(core_name(name)) for name in (one, other)]
+    tight = ["".join(found) for found in parts]
+    if tight[0] in tight[1] or tight[1] in tight[0]:
+        return True
+    numbers = [[p for p in found if p.isdigit()] for found in parts]
+    if any(x != y for x, y in zip(*numbers, strict=False)):
+        return False
+    words = [{p for p in found if not p.isdigit()} - ALIAS_WORDS for found in parts]
+    return words[0] <= words[1] or words[1] <= words[0]
+
+
+def route_for(reviewer: str) -> str:
+    if reviewer.partition(":")[0].strip().casefold() == NOUS_ROUTE:
+        return NOUS_ROUTE
+    return "claude" if reviewer.startswith("claude-") else "codex"
+
+
+def nous_model(reviewer: str) -> str:
+    return reviewer.partition(":")[2]
+
+
+def route_of(summary: str) -> str:
+    found = ROUTE_TOKEN.search(summary)
+    return found["route"] if found else BEFORE_ROUTES
+
+
+def saw_tree(route: str) -> bool:
+    return route in TREE_ROUTES
+
+
+def pass_counts(reviewer: str, settings: dict) -> bool:
+    if route_for(reviewer) != NOUS_ROUTE:
+        return True
+    listed = settings.get("models", {}).get("nous_reviewers")
+    return isinstance(listed, list) and nous_model(reviewer) in listed
+
+
+def intent_line(handoff: str, cycle: int, sha: str, reviewer: str) -> str:
+    route = route_for(reviewer)
+    return f"review:{handoff} cycle {cycle} route={route} sha={sha[:16]} reviewer={reviewer}"
+
+
+def recorded_whole(line: str, reviewer: str) -> bool:
+    kept = events.clip(events.redact(line))
+    found = REVIEWER_TOKEN.search(kept)
+    return kept == line and found is not None and found["model"] == reviewer
+
+
+def uncounted_line(handoff: str, cycle: int, sha: str, reviewer: str, audit_id: str) -> str:
+    return (
+        f"review:{handoff} cycle {cycle} uncounted sha={sha[:16]} audit={audit_id} "
+        f"{nous_model(reviewer)} is not in [models] nous_reviewers; it lands nothing"
+    )
 
 
 def reviewers_of(handoff_events: list[dict], sha: str) -> list[str]:
