@@ -1,7 +1,7 @@
 ---
 id: ADR-044
 type: decision
-status: proposed
+status: accepted
 created: 2026-12-25T17:02:00-08:00
 author: claude-code
 source: stated
