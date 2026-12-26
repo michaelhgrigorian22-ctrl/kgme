@@ -8,7 +8,7 @@ check:
 	uv run ruff format --check .
 	uv run kgme lint
 	uv run python -P -m kgme.mods
-	uv run pytest -q tests -m "not agents" --ignore-glob="tests/test_design_*.py"
+	uv run python -P -m kgme.gate_run $(if $(GATE_SCOPE),--scope $(GATE_SCOPE)) -- pytest -q tests -m "not agents" --ignore-glob="tests/test_design_*.py"
 	uv run kgme hook-errors $(if $(HOOK_ERRORS_SINCE),--since $(HOOK_ERRORS_SINCE))
 
 canary-agents:

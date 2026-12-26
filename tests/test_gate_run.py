@@ -1,6 +1,7 @@
 import dataclasses
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -57,6 +58,9 @@ CRASH = "import os, signal\n\ndef test_before(): pass\n\ndef test_crash():\n    
     f"def test_after_{n}(): pass\n\n" for n in range(3)
 )
 OPTIONS = gate.Options(workers=3, timeout=120)
+ROOT = Path(__file__).resolve().parents[1]
+RUNNER = ["uv", "run", "python", "-P", "-m", "kgme.gate_run"]
+SERIAL_ARGS = ["-q", "tests", "-m", "not agents", "--ignore-glob=tests/test_design_*.py"]
 
 
 def write_tests(root: Path, **files: str) -> Path:
@@ -274,6 +278,53 @@ def test_the_check_line_may_name_pytest_and_its_arguments() -> None:
     assert gate.pytest_args(["--", "pytest", "-q", "tests"]) == ["-q", "tests"]
     assert gate.pytest_args(["--", "tests"]) == ["tests"]
     assert gate.pytest_args([]) == list(gate.DEFAULT_ARGS)
+
+
+def run_check_line(scope: str) -> list[str]:
+    dropped = ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", gate.SCOPE_VARIABLE)
+    env = {k: v for k, v in os.environ.items() if k not in dropped}
+    env |= {gate.SCOPE_VARIABLE: scope} if scope else {}
+    said = subprocess.run(
+        ["make", "-n", "check"], cwd=ROOT, env=env, capture_output=True, text=True, check=True
+    )
+    [line] = [shlex.split(ln) for ln in said.stdout.splitlines() if "pytest" in ln]
+    assert line[: len(RUNNER)] == RUNNER
+    return line[len(RUNNER) :]
+
+
+@pytest.mark.parametrize(("asked", "scope"), [("", gate.FULL), (gate.DIFF, gate.DIFF)])
+def test_the_check_line_reaches_the_runner_as_it_was_given(monkeypatch, asked, scope) -> None:
+    seen = []
+    monkeypatch.setattr(gate_run.config, "read_config", lambda: {})
+    monkeypatch.setattr(gate_run, "run_gate", lambda *given: seen.append(given) or 0)
+    line = run_check_line(asked)
+    assert line == [*(["--scope", asked] if asked else []), "--", "pytest", *SERIAL_ARGS]
+    assert gate_run.main(line) == 0
+    [(_, args, _, given_scope)] = seen
+    assert args == SERIAL_ARGS and given_scope == scope
+
+
+@pytest.mark.parametrize("asked", ["", gate.DIFF])
+@pytest.mark.parametrize(("body", "code"), [("", 0), (BAD, 1)], ids=["green", "red"])
+def test_the_check_line_runs_what_the_serial_line_ran_and_is_red_on_a_failure(
+    tmp_path, monkeypatch, capsys, asked: str, body: str, code: int
+) -> None:
+    left_out = f"import pytest\n\n@pytest.mark.agents{BAD}"
+    root = write_tests(
+        tmp_path, test_ok=f"def test_ok(): pass\n{body}", test_agents=left_out, test_design_x=BAD
+    )
+    argv = [sys.executable, "-P", "-m", "pytest", "-p", "no:cacheprovider", *SERIAL_ARGS]
+    serial = subprocess.run(argv, cwd=root, capture_output=True, text=True, check=False)
+    monkeypatch.setattr(gate_run.config, "read_config", lambda: {})
+    monkeypatch.setattr(gate_run.paths, "root", lambda: root)
+    assert gate_run.main(run_check_line(asked)) == serial.returncode == code
+    out = capsys.readouterr().out
+    said = counts(serial.stdout.strip().splitlines()[-1].partition(" in ")[0])
+    assert said["deselected"] == 1
+    wanted = {kind: n for kind, n in said.items() if kind not in ("deselected", "warning")}
+    assert f"; {sum(wanted.values())} tests, " in out
+    assert counts(out.strip().splitlines()[-1].partition(" in ")[0]) == wanted
+    assert ("FAILED tests/test_ok.py::test_bad" in out) == bool(body)
 
 
 def test_the_named_tests_exist() -> None:
