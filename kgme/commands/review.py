@@ -144,6 +144,9 @@ def run(args: argparse.Namespace) -> int:
     if refused:
         print(f"kgme review: {refused}", file=sys.stderr)
         return 2
+    if review.is_open_weight(model):
+        print(f"kgme review: {model} {review.NEVER_REVIEWS}", file=sys.stderr)
+        return 2
     if args.patch:
         patch = review_io.read_text(Path(args.patch))
     else:
