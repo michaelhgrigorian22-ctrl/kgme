@@ -5,7 +5,9 @@ created: 2026-12-25T17:02:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T17:40:37-08:00
+report: docs/audit/2026-12-25-alerts-no-daily-limit.md
 depends_on: [HANDOFF-0153]
 ---
 
