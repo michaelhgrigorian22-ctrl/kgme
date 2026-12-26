@@ -5,7 +5,9 @@ created: 2026-12-25T14:40:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T16:24:46-08:00
+report: docs/audit/2026-12-25-alerts-to-instinct.md
 depends_on: [HANDOFF-0145]
 ---
 
