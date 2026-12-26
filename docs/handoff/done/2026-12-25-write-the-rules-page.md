@@ -5,7 +5,9 @@ created: 2026-12-25T19:16:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T20:16:49-08:00
+report: docs/audit/2026-12-25-write-the-rules-page.md
 depends_on: [HANDOFF-0160]
 ---
 
