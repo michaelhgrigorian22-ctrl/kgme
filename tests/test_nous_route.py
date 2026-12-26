@@ -12,7 +12,7 @@ from tests import test_land_two as two
 
 fx = toy.fx
 UNIT, REVIEWER = toy.UNIT, toy.REVIEWER
-MODEL, NEXT = "z-ai/glm-9", "deepseek/deepseek-v9"
+MODEL, NEXT = "acme/frontier-9", "other/frontier-8"
 NOUS = f"nous:{MODEL}"
 GUARD, PLAIN = two.GUARD, "kgme/tool.py"
 PASS, BLOCK = two.reply(), two.reply("F1")

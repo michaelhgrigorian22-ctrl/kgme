@@ -38,6 +38,7 @@ EXCLUDED = ("memory", "logs")
 KEPT = ("memory/templates",)  # read by the tests; templates, no personal content
 WORK_DIR = "~/Projects/KGME/work"
 RED_TIMEOUT = 900
+GIT_TIMEOUT = 300
 SHELL_SYNTAX = ";&|<>`$\n"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 IDENTITY = ("-c", "user.name=kgme", "-c", "user.email=kgme@localhost")
@@ -108,18 +109,19 @@ def read_work_dir(settings: dict, main: Path) -> Path:
     return paths.resolve(settings.get("paths", {}).get("work_dir", WORK_DIR), main)
 
 
-def read_archive(main: Path, pathspecs: list[str]) -> bytes:
+def read_archive(main: Path, pathspecs: list[str], ref: str = "HEAD") -> bytes:
     """Effect: `git archive` of the main checkout's `HEAD` for `pathspecs`, as tar bytes."""
     done = subprocess.run(
-        ["git", "archive", "--format=tar", "HEAD", "--", *pathspecs],
+        ["git", "archive", "--format=tar", ref, "--", *pathspecs],
         cwd=main,
         capture_output=True,
         check=True,
+        timeout=GIT_TIMEOUT,
     )
     return done.stdout
 
 
-def write_export(main: Path, settings: dict, run: str) -> tuple[Path, str]:
+def write_export(main: Path, settings: dict, run: str, ref: str = "HEAD") -> tuple[Path, str]:
     """Effect: `HEAD` minus `memory/` and `logs/`, plus `memory/templates/`, extracted into
     `work/cheap-<run>/` and committed there as a fresh one-commit repository on `main`, its
     environment synced; returns the export and its tree hash. `FileExistsError` if the folder
@@ -128,13 +130,13 @@ def write_export(main: Path, settings: dict, run: str) -> tuple[Path, str]:
     export.mkdir(parents=True, exist_ok=False)
     excludes = [f":(exclude){e}" for e in EXCLUDED]
     tracked = subprocess.run(
-        ["git", "ls-tree", "-d", "--name-only", "HEAD", *KEPT], cwd=main, capture_output=True,
-        text=True, check=True,
+        ["git", "ls-tree", "-d", "--name-only", ref, *KEPT], cwd=main, capture_output=True,
+        text=True, check=True, timeout=GIT_TIMEOUT,
     ).stdout.split()  # fmt: skip
     for spec in ([".", *excludes], tracked):
         if not spec:
             continue
-        with tarfile.open(fileobj=io.BytesIO(read_archive(main, spec))) as archive:
+        with tarfile.open(fileobj=io.BytesIO(read_archive(main, spec, ref))) as archive:
             archive.extractall(export, filter="data")
     git = ["git", *IDENTITY, "-c", "core.hooksPath=/dev/null"]
     subprocess.run([*git, "init", "-q", "-b", "main"], cwd=export, check=True)
@@ -182,6 +184,25 @@ def build_red_profile(export: Path, mains: list[Path], denied: list[Path], names
     )
 
 
+def run_red(
+    where: Path, mains: list[Path], settings: dict, red: str, denied: list[Path]
+) -> tuple[int, str]:
+    import os
+
+    from kgme import session
+
+    profile = build_red_profile(where.resolve(), mains, denied, read_denied_names(settings))
+    argv = [SANDBOX_EXEC, "-p", profile, *read_red_argv(red)]
+    try:
+        ran = subprocess.run(
+            argv, cwd=where, capture_output=True, text=True, timeout=RED_TIMEOUT,
+            env=os.environ | session.uv_env(where),
+        )  # fmt: skip
+        return ran.returncode, ran.stdout + ran.stderr
+    except subprocess.TimeoutExpired:
+        return -1, f"the red command ran past {RED_TIMEOUT}s"
+
+
 def write_fix(
     export: Path, main: Path, settings: dict, run: str, red: str, denied: list[Path]
 ) -> dict:
@@ -201,21 +222,8 @@ def write_fix(
         check=True,
     ).stdout  # fmt: skip
     (out / "fix.patch").write_bytes(patch)
-    import os
-
-    from kgme import session
-
     mains = [main.resolve(), paths.root().resolve()]
-    profile = build_red_profile(export.resolve(), mains, denied, read_denied_names(settings))
-    argv = [SANDBOX_EXEC, "-p", profile, *read_red_argv(red)]
-    try:
-        ran = subprocess.run(
-            argv, cwd=export, capture_output=True, text=True, timeout=RED_TIMEOUT,
-            env=os.environ | session.uv_env(export),
-        )  # fmt: skip
-        status, output = ran.returncode, ran.stdout + ran.stderr
-    except subprocess.TimeoutExpired:
-        status, output = -1, f"the red command ran past {RED_TIMEOUT}s"
+    status, output = run_red(export, mains, settings, red, denied)
     (out / "red.txt").write_text(f"$ {red}\nexit {status}\n\n{output}", encoding="utf-8")
     return {
         "patch": (out / "fix.patch").relative_to(main).as_posix(),
@@ -328,7 +336,13 @@ def build_policy(
 
 
 def read_cheap_launch(
-    key: str, red: str, base: Path, settings: dict, run: str, export: Path | None
+    key: str,
+    red: str,
+    base: Path,
+    settings: dict,
+    run: str,
+    export: Path | None,
+    prompt: str = "",
 ) -> tuple:
     """Effect: what a cheap session starts with, built against `export` (the main checkout
     when a dry run has none): the launch (argv, environment, settings, carried prompt) and
@@ -365,7 +379,7 @@ def read_cheap_launch(
         "claude", "--setting-sources", "local", "--settings", str(copy), "--model", model,
         "-p", "--permission-prompts", "none", "--max-turns", str(caps["max_turns"]),
         "--output-format", "json", "--append-system-prompt-file", str(claude_path),
-        build_prompt(red),
+        prompt or build_prompt(red),
     ]  # fmt: skip
     env = build_env(model, settings) | session.uv_env(where)
     record = {
@@ -443,7 +457,7 @@ def run_cheap(
         main = ledger.read_main_checkout(base)
         export, tree = write_export(main, settings, run)
         launch, record = read_cheap_launch(key, red, base, settings, run, export)
-    except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"kgme session: {error}", file=sys.stderr)
         return 2
     record["export_tree"] = tree

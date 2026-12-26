@@ -103,6 +103,7 @@ def read_route(
     model_key: str | None,
     red: str | None,
     rows: "Iterable[Row]" = (),
+    task: str | None = None,
 ) -> str:
     """Pure over the config: "cheap" for `work --model <key> --red <command>` where the key's
     provider has the data class `code`, else the level's own route; `ValueError` for any
@@ -130,9 +131,12 @@ def read_route(
             f"--model {model_key} is a {data_class}-class model, not code;"
             " --model is the cheap lane's"
         )
-    if level != "work" or handoff or extra:
+    if level == "work" and handoff and task and red is None and not extra:
+        return "lane"
+    if level != "work" or handoff or task or extra:
         raise ValueError(
             f"--model {model_key} runs only as `kgme session work --model {model_key} --red ...`"
+            " or, for a task, with --handoff and --task and no --red"
         )
     if not red:
         raise ValueError(f'--model {model_key} needs --red "<command>": the command it makes green')
@@ -376,10 +380,17 @@ def run_session(
     the argv, the settings, and any carried file, and records one note; nothing else is
     written."""
     try:
-        route = read_route(level, handoff, extra, settings, model_key, red, read_rows(base))
+        route = read_route(level, handoff, extra, settings, model_key, red, read_rows(base), task)
+        if route == "lane" and dry_run:
+            raise ValueError("a task of the cheap lane has no dry run")
     except ValueError as error:
         print(f"kgme session: {error}", file=sys.stderr)
         return 2
+    if route == "lane":
+        from kgme import worker_lane
+
+        more = {"run_claude": run_claude} if run_claude else {}
+        return worker_lane.run_task(model_key, handoff, task, base, settings, **more)
     if route == "cheap":  # the one route a `code` provider's model runs by (HANDOFF-0053)
         from kgme import cheap
 
