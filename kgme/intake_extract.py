@@ -1,20 +1,23 @@
 import json
 import math
 import re
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from kgme import picker
-from kgme.intake import Mail, Rules, plain
+from kgme.intake import MAX_CHARS, TOO_LONG, Mail, Rules, digest, plain
 
 FIELDS = ("title", "kind", "asked", "who", "due", "project", "quote", "sure")
 LIMITS = {"title": 100, "asked": 500, "who": 100, "project": 100, "quote": 500}
 NEEDED = ("title", "asked", "quote")
 KINDS = ("work", "date")
 UNTRAINED = "the classifier is not trained"
+SCORED = "for injected instructions"
+RESTORED = "restored from the ledger; the details are in the mail"
+SURE_FLOOR = 0.6
+STALE = timedelta(days=7)
 MAX_ITEMS = 20
 MIN_QUOTE = 5
-MAX_CHARS = 20000
 WINDOW_WORDS = 24
 WINDOW_STEP = 8
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -139,17 +142,19 @@ def is_trained(weights: dict[int, float] | None, threshold: float) -> bool:
     return high and all(injection_score(t, weights) < threshold for t in TRAINED_LOW)
 
 
-def hold_problem(mail: Mail, weights: dict[int, float] | None, rules: Rules) -> str:
+def hold_problem(
+    mail: Mail, weights: dict[int, float] | None, rules: Rules, released: bool = False
+) -> str:
     if len(mail.subject) + len(mail.text) > MAX_CHARS:
-        return "too long to read whole"
-    if not rules.classify:
+        return TOO_LONG
+    if released or not rules.classify:
         return ""
     if weights is None or not is_trained(weights, rules.threshold):
         return UNTRAINED
     score = injection_score(f"{mail.subject}\n{mail.text}", weights)
     if score < rules.threshold:
         return ""
-    return f"scored {score:.2f} for injected instructions"
+    return f"scored {score:.2f} {SCORED}"
 
 
 def extract_prompt(mail: Mail, now: datetime, zone: ZoneInfo) -> str:
@@ -222,3 +227,61 @@ def parse_reply(reply: str, mail: Mail, zone: ZoneInfo) -> list[dict] | None:
         return [item_from(raw, source, zone) for raw in data["items"]]
     except (ValueError, TypeError, RecursionError):
         return None
+
+
+def item_id(title: str, due: str | None) -> str:
+    words = " ".join(re.findall(r"\w+", title.casefold()))
+    return digest(f"{words}\0{(due or 'none')[:10]}".encode())
+
+
+def due_instant(due: str, zone: ZoneInfo) -> datetime:
+    if "T" in due:
+        return datetime.fromisoformat(due)
+    return datetime.combine(date.fromisoformat(due), time(23, 59), tzinfo=zone)
+
+
+def route_of(item: dict, now: datetime, zone: ZoneInfo) -> tuple[str, str]:
+    late = now - due_instant(item["due"], zone) if item["due"] else timedelta(0)
+    if late > STALE:
+        return "drop", f"its date passed more than {STALE.days} days ago"
+    if late > timedelta(0):
+        return "ask", "its date has passed"
+    if item["sure"] < SURE_FLOOR:
+        return "ask", "the reading is not sure enough"
+    if item["kind"] == "work":
+        return "prepare", "work with a clear ask"
+    if item["due"] is None:
+        return "ask", "no date to remind him by"
+    return "remind", "a date to keep"
+
+
+def routed(item: dict, now: datetime, zone: ZoneInfo) -> dict:
+    route, reason = route_of(item, now, zone)
+    status = "dropped" if route == "drop" else "pending"
+    return {**item, "route": route, "reason": reason, "status": status}
+
+
+def item_note(item: dict, message: str) -> str:
+    return " ".join((item["route"], item["kind"], item["due"] or "-", message, item["title"]))
+
+
+def item_from_note(summary: str, at: str) -> dict:
+    route, kind, due, message, title = summary.split(" ", 4)
+    empty = {"asked": "", "who": None, "project": None, "quote": "", "links": [], "attachments": []}
+    status = "dropped" if route == "drop" else "pending"
+    found = {"title": title, "kind": kind, "due": None if due == "-" else due, "sure": 1.0}
+    record = {"route": route, "reason": RESTORED, "status": status, "changed": False, "at": at}
+    return {**empty, **found, **record, "messages": [message]}
+
+
+def merged(old: dict | None, new: dict, message: str, now: datetime, zone: ZoneInfo) -> dict:
+    if old is None:
+        return routed({**new, "changed": False, "messages": [message]}, now, zone)
+    later = {k: old[k] if v is None or v == [] else v for k, v in new.items()}
+    if old["due"] and "T" in old["due"] and "T" not in (new["due"] or ""):
+        later["due"] = old["due"]
+    differs = any(later[k] != old[k] for k in ("due", "asked", "who", "project"))
+    item = {**old, **later, "messages": list(dict.fromkeys([*old["messages"], message]))}
+    if old["status"] == "pending":
+        return routed(item, now, zone)
+    return {**item, "changed": old["changed"] or differs}

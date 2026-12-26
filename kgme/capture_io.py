@@ -89,6 +89,7 @@ def run_capture(
     settings: dict,
     now: datetime | None = None,
     dry_run: bool = False,
+    origin: str | None = None,
 ) -> int:
     """One capture inside one failure boundary. Words that are not one line, or a `--due` on
     a kind without one, exit 2 before anything; every later refusal or failure is one
@@ -99,6 +100,7 @@ def run_capture(
         return 2
     try:
         capture.check_words(words)
+        capture.check_origin(kind, origin)
     except capture.Unreadable as error:
         print(f"kgme capture: {error}", file=sys.stderr)
         return 2
@@ -109,6 +111,7 @@ def run_capture(
     now = (now or datetime.now()).astimezone(brief_read.read_zone(settings))
     run_id = events.new_ulid()
     key = record.capture_key(kind, words, due, now.date().isoformat())
+    key += ":fetched" if origin else ""
     opened: list[str] = []
     lock = None
     try:
@@ -125,7 +128,7 @@ def run_capture(
         if done is not None:
             print(f"kgme capture: already captured ({done['id']}): {done['summary']}")
             return 0
-        plan = read_plan(places, kind, words, due, now)
+        plan = read_plan(places, kind, words, due, now, origin)
         if dry_run:
             return run_preview(places, plan, kind, words, run_id, key)
         return run_plan(places, plan, kind, words, now, run_id, key, opened)
@@ -152,11 +155,12 @@ def run_capture(
 
 
 def read_plan(
-    places: brief_read.Places, kind: str, words: str, due: str | None, now: datetime
-) -> Plan:
+    places: brief_read.Places, kind: str, words: str, due: str | None, now: datetime,
+    origin: str | None,
+) -> Plan:  # fmt: skip
     """What this capture would write and where, validated and allowed, nothing written."""
     if kind in capture.TEMPLATES:
-        return read_new_note(places, kind, words, due, now)
+        return read_new_note(places, kind, words, due, now, origin)
     if kind == "friction":
         line = capture.friction_line(words, now)
         path = places.base / capture.FRICTION_PATH
@@ -183,8 +187,9 @@ def read_plan(
 
 
 def read_new_note(
-    places: brief_read.Places, kind: str, words: str, due: str | None, now: datetime
-) -> Plan:
+    places: brief_read.Places, kind: str, words: str, due: str | None, now: datetime,
+    origin: str | None,
+) -> Plan:  # fmt: skip
     """Resolve the due, render the template, pick a free name, validate, check the manifest."""
     due_text = capture.instant_text(capture.resolve_due(due, now, now.tzinfo)) if due else None
     template_path = places.base / capture.TEMPLATE_DIR / capture.TEMPLATES[kind]
@@ -193,7 +198,7 @@ def read_new_note(
     except UnicodeDecodeError as error:
         raise clean_fs.Refused(f"{capture.TEMPLATES[kind]} is not valid UTF-8") from error
     item = capture.render_item(
-        kind, words, template, events.new_ulid(), capture.instant_text(now), due_text
+        kind, words, template, events.new_ulid(), capture.instant_text(now), due_text, origin
     )
     folder = places.base / capture.NOTES_DIR
     destination = folder / f"{item.stem}.md"

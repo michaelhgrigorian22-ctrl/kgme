@@ -4,27 +4,23 @@ import json
 import os
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
-from kgme import (
-    brief_read,
-    capture_io,
-    events,
-    intake,
-    intake_extract,
-    ledger,
-    paths,
-    picker_io,
-)
+from kgme import events, intake, intake_extract, ledger, paths, picker_io
 
 ACTOR = "kgme.intake"
 READ_KEY = "intake:read"
+MAIL_KEY = "intake:mail:"
+ITEM_KEY = "intake:item:"
 WINDOW = timedelta(days=30)
+FIRST_WAIT = timedelta(minutes=5)
+LONGEST_WAIT = timedelta(days=1)
 MAX_NEW = 20
-MAX_ATTEMPTS = 3
 HEAD_BYTES = 100_000
 MAIL_BYTES = 1_000_000
 FINAL = ("read", "dropped", "held")
@@ -72,7 +68,7 @@ def read_folder(base: Path, settings: dict) -> Path:
 def read_state(folder: Path) -> dict:
     path = folder / "state.json"
     if not path.exists():
-        return {"messages": {}, "items": {}, "dropped": [], "held": []}
+        return {"messages": {}, "items": {}, "dropped": [], "held": [], "last_run": ""}
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -89,85 +85,91 @@ def write_state(folder: Path, state: dict) -> None:
     write_json(folder / "state.json", state)
 
 
-def write_lock(folder: Path) -> int | None:
+@contextmanager
+def write_locked(base: Path, settings: dict) -> Iterator[Path | None]:
+    folder, refused = read_folder(base, settings), ledger.read_worktree_refusal(base)
+    if refused:
+        print(f"kgme intake: {refused}", file=sys.stderr)
+        yield None
+        return
     folder.mkdir(parents=True, exist_ok=True)
-    held = os.open(folder / "lock", os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(held)
-        return None
-    return held
+    with open(folder / "lock", "a") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("kgme intake: another intake run is going; try again", file=sys.stderr)
+            folder = None
+        yield folder
 
 
 def read_weights(folder: Path) -> dict[int, float] | None:
+    path = folder / "model.json"
+    if not path.exists():
+        return intake_extract.train_weights(intake_extract.INJECTIONS, intake_extract.ORDINARY)
     try:
-        data = json.loads((folder / "model.json").read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return intake_extract.weights_from(data.get("weights") if isinstance(data, dict) else None)
 
 
-def run_train(base: Path, settings: dict) -> int:
-    folder = read_folder(base, settings)
-    folder.mkdir(parents=True, exist_ok=True)
-    rows = (intake_extract.INJECTIONS, intake_extract.ORDINARY)
-    weights = {str(k): v for k, v in intake_extract.train_weights(*rows).items()}
-    write_json(folder / "model.json", {"trained_on": "planted examples", "weights": weights})
-    print(f"kgme intake: trained on {len(rows[0])} planted injections, {len(rows[1])} plain lines")
-    return 0
+def write_event(dirs: ledger.Dirs, kind: str, key: str, summary: str, **more) -> dict:
+    named = {"source": "kgme", "actor": ACTOR, "kind": kind, "job": intake.JOB, "key": key}
+    event = events.make_event(**named, summary=events.clip(summary), **more)
+    ledger.append(event, dirs)
+    return event
+
+
+def write_note(dirs: ledger.Dirs, key: str, summary: str) -> str:
+    return write_event(dirs, "note", key, summary)["id"]
 
 
 def write_intent(dirs: ledger.Dirs, key: str, summary: str) -> dict:
     for left in ledger.open_intents(intake.JOB, dirs):
         if left["key"] == key:
             write_outcome(dirs, left, "the run ended before its outcome", "transient")
-    event = events.make_event(
-        source="kgme", actor=ACTOR, kind="intent", job=intake.JOB, key=key, summary=summary
-    )
-    ledger.append(event, dirs)
-    return event
+    return write_event(dirs, "intent", key, summary)
 
 
 def write_outcome(dirs: ledger.Dirs, intent: dict, summary: str, failed: str = "") -> None:
-    event = events.make_event(
-        source="kgme",
-        actor=ACTOR,
-        kind="outcome",
-        job=intake.JOB,
-        key=intent["key"],
-        run_id=intent["run_id"],
-        ref=intent["id"],
-        parent=intent["id"],
-        status="error" if failed else "ok",
-        class_=failed or None,
-        summary=events.clip(summary),
-    )
-    ledger.append(event, dirs)
+    answers = {"run_id": intent["run_id"], "ref": intent["id"], "parent": intent["id"]}
+    status = {"status": "error" if failed else "ok", "class_": failed or None}
+    write_event(dirs, "outcome", intent["key"], summary, **answers, **status)
 
 
-def read_filed(dirs: ledger.Dirs) -> set[str]:
-    return {event["key"] for event in ledger.read_ok_intents(intake.JOB, dirs)}
+def put_message(state: dict, key: str, message: dict, reason: str) -> None:
+    what, result = f"message {key}", message["result"]
+    before = [row for row in state["held"] if row["what"] == what and row["reason"] == reason]
+    state["messages"][key] = message
+    state["held"] = [row for row in state["held"] if row["what"] != what]
+    if result in ("dropped", "held", "waiting"):
+        row = {"what": what, "at": message["at"], "reason": reason}
+        state["dropped" if result == "dropped" else "held"].append(before[0] if before else row)
 
 
-def mark_filed(state: dict, filed: set[str]) -> None:
-    for ident, item in state["items"].items():
-        if f"intake:file:{ident}" in filed:
-            item["status"] = "filed"
-            item.pop("filing", None)
+def is_released(message: dict) -> bool:
+    return message.get("result") == "released" or message.get("released", False)
+
+
+def put_dropped(state: dict, ident: str, at: str, reason: str) -> None:
+    what = f"item {ident} {state['items'][ident]['title']}"
+    state["dropped"].append({"what": what, "at": at, "reason": reason})
 
 
 def run_message(
-    raw: bytes, weights: dict | None, rules: intake.Rules, now: datetime, call: Call
-) -> tuple[str, str, list[dict]]:
+    raw: bytes, weights: dict | None, rules: intake.Rules, now: datetime, call: Call,
+    released: bool,
+) -> tuple[str, str, list[dict]]:  # fmt: skip
     try:
         mail = intake.parse_mail(raw)
+    except intake.TooLong:
+        return "held", intake.TOO_LONG, []
     except Exception:
         return "held", "could not be parsed", []
     problem = intake.screen_problem(mail, rules.employer)
     if problem:
         return "dropped", problem, []
-    problem = intake_extract.hold_problem(mail, weights, rules)
+    problem = intake_extract.hold_problem(mail, weights, rules, released)
     if problem:
         return "waiting" if problem == intake_extract.UNTRAINED else "held", problem, []
     prompt = intake_extract.extract_prompt(mail, now, rules.zone)
@@ -188,44 +190,53 @@ def run_message(
 
 
 def record_message(
-    state: dict, key: str, now: datetime, found: tuple[str, str, list[dict]], rules: intake.Rules
-) -> str:
+    dirs: ledger.Dirs, state: dict, key: str, now: datetime,
+    found: tuple[str, str, list[dict]], zone: ZoneInfo,
+) -> None:  # fmt: skip
     result, reason, items = found
     at = now.isoformat(timespec="seconds")
-    tries = state["messages"].get(key, {}).get("tries", 0) + (result == "failed")
-    if tries >= MAX_ATTEMPTS and result == "failed":
-        result, reason = "held", f"the extractor gave no answer {MAX_ATTEMPTS} times"
-    state["messages"][key] = {"result": result, "at": at, "tries": tries}
-    state["held"] = [row for row in state["held"] if row["what"] != f"message {key}"]
-    row = {"what": f"message {key}", "at": at, "reason": reason}
-    if result == "dropped":
-        state["dropped"].append(row)
-    elif result in ("held", "waiting"):
-        state["held"].append(row)
+    message = {"first": at, "tries": 0, **state["messages"].get(key, {}), "at": at}
+    message["released"] = result == "failed" and is_released(message)
+    message["result"] = result
+    if result == "failed":
+        wait = min(FIRST_WAIT * 2 ** min(message["tries"], 20), LONGEST_WAIT)
+        message |= {"tries": message["tries"] + 1, "again": (now + wait).isoformat()}
     for item in items:
-        ident = intake.item_id(item["title"], item["due"])
+        ident = intake_extract.item_id(item["title"], item["due"])
         old = state["items"].get(ident)
-        item = intake.merged(old, item, key, now, rules.zone)
+        item = {**intake_extract.merged(old, item, key, now, zone), "at": at}
         state["items"][ident] = item
+        write_note(dirs, f"{ITEM_KEY}{ident}", intake_extract.item_note(item, key))
         if item["status"] == "dropped" and (old is None or old["status"] != "dropped"):
-            what = f"item {ident} {item['title']}"
-            state["dropped"].append({"what": what, "at": at, "reason": item["reason"]})
-    return result
+            put_dropped(state, ident, at, item["reason"])
+    if result in FINAL:
+        summary = f"{result}: {reason}" if reason else result
+        message["note"] = write_note(dirs, f"{MAIL_KEY}{key}", summary)
+    put_message(state, key, message, reason)
+
+
+def oldest_day(state: dict, now: datetime) -> date:
+    open_ones = [m for m in state["messages"].values() if m["result"] in ("failed", "released")]
+    return (min([now, *(datetime.fromisoformat(m["first"]) for m in open_ones)]) - WINDOW).date()
 
 
 def run_mail(
-    mailbox: Mailbox, folder: Path, state: dict, filed: set[str], rules: intake.Rules,
+    mailbox: Mailbox, folder: Path, state: dict, dirs: ledger.Dirs, rules: intake.Rules,
     now: datetime, call: Call, counts: Counter,
 ) -> None:  # fmt: skip
     weights = read_weights(folder)
-    for uid in fetch_uids(mailbox, (now - WINDOW).date()):
+    for uid in fetch_uids(mailbox, oldest_day(state, now)):
         head = fetch_bytes(mailbox, uid, "HEADER", HEAD_BYTES)
         problem = intake.sender_problem(head, rules)
         if problem:
             counts[problem] += 1
             continue
-        key = intake.digest(head)
-        if state["messages"].get(key, {}).get("result") in FINAL:
+        key = intake.message_key(head)
+        known = state["messages"].get(key, {"result": ""})
+        if known["result"] in FINAL:
+            continue
+        if known["result"] == "failed" and now < datetime.fromisoformat(known["again"]):
+            counts["waiting to be tried again"] += 1
             continue
         if counts["new"] >= MAX_NEW:
             counts["left for the next run"] += 1
@@ -237,136 +248,33 @@ def run_mail(
         if len(raw) >= MAIL_BYTES:
             found = ("held", "larger than KGME reads", [])
         else:
-            found = run_message(raw, weights, rules, now, call)
+            found = run_message(raw, weights, rules, now, call, is_released(known))
         counts["new"] += 1
-        result = record_message(state, key, now, found, rules)
-        mark_filed(state, filed)
+        record_message(dirs, state, key, now, found, rules.zone)
         write_state(folder, state)
-        counts[result] += 1
-        if result == "failed":
+        counts[found[0]] += 1
+        if found[0] == "failed":
             return
 
 
 def run_read(
-    base: Path, settings: dict, mailbox: Mailbox, now: datetime | None = None,
-    call: Call = picker_io.run_claude,
+    folder: Path, state: dict, dirs: ledger.Dirs, rules: intake.Rules, mailbox: Mailbox,
+    now: datetime, call: Call = picker_io.run_claude,
 ) -> int:  # fmt: skip
-    try:
-        rules = intake.rules_from(settings)
-    except intake.Unready as unready:
-        print(f"kgme intake: not ready: {unready}", file=sys.stderr)
-        return 2
-    refused = ledger.read_worktree_refusal(base)
-    if refused:
-        print(f"kgme intake: {refused}", file=sys.stderr)
-        return 2
-    now = now or datetime.now().astimezone()
-    folder, dirs = read_folder(base, settings), ledger.read_base_dirs(settings, base)
-    lock = write_lock(folder)
-    if lock is None:
-        print("kgme intake: another intake run is going; try again", file=sys.stderr)
-        return 2
     counts: Counter = Counter()
+    intent = write_intent(dirs, READ_KEY, "intake read")
     try:
-        intent = write_intent(dirs, READ_KEY, "intake read")
-        try:
-            state, filed = read_state(folder), read_filed(dirs)
-            mark_filed(state, filed)
-            run_mail(mailbox, folder, state, filed, rules, now, call, counts)
-        except MailError as error:
-            write_outcome(dirs, intent, f"the mailbox could not be read: {error}", "transient")
-            print(f"kgme intake: the mailbox could not be read: {error}", file=sys.stderr)
-            return 1
-        except Exception as error:
-            write_outcome(dirs, intent, f"failed: {type(error).__name__}", "blocking")
-            raise
-        summary = "; ".join(f"{name} {count}" for name, count in counts.items()) or "nothing new"
-        write_outcome(dirs, intent, summary, "transient" if counts["failed"] else "")
-        print("\n".join([f"kgme intake: {summary}", *intake.list_lines(state)]))
-        return 1 if counts["failed"] else 0
-    finally:
-        os.close(lock)
-
-
-def run_filing(
-    base: Path, settings: dict, folder: Path, state: dict, item: dict, route: str, now: datetime
-) -> int:
-    if "filing" not in item:
-        item["filing"] = {
-            "route": route,
-            "words": f"{item['title']} (from mail, through Instinct)",
-            "due": intake.due_words(item["due"], now, brief_read.read_zone(settings)),
-            "at": now.isoformat(),
-        }
+        run_mail(mailbox, folder, state, dirs, rules, now, call, counts)
+        state["last_run"] = now.isoformat(timespec="seconds")
         write_state(folder, state)
-    filing = item["filing"]
-    kind, at = intake.CAPTURES[filing["route"]], datetime.fromisoformat(filing["at"])
-    return capture_io.run_capture(kind, filing["words"], filing["due"], base, settings, at)
-
-
-def run_choice(
-    base: Path, settings: dict, folder: Path, state: dict, ident: str, chosen: str, why: str,
-    now: datetime,
-) -> int:  # fmt: skip
-    item, dirs = state["items"][ident], ledger.read_base_dirs(settings, base)
-    files = chosen in intake.CAPTURES
-    key = f"intake:{'file' if files else 'tell'}:{ident}"
-    intent = write_intent(dirs, key, f"intake {chosen} {ident}")
-    try:
-        code = run_filing(base, settings, folder, state, item, chosen, now) if files else 0
+    except MailError as error:
+        write_outcome(dirs, intent, f"the mailbox could not be read: {error}", "transient")
+        print(f"kgme intake: the mailbox could not be read: {error}", file=sys.stderr)
+        return 1
     except Exception as error:
         write_outcome(dirs, intent, f"failed: {type(error).__name__}", "blocking")
         raise
-    item.pop("filing", None)
-    if code != 0:
-        write_outcome(dirs, intent, "the capture was refused", "blocking")
-        write_state(folder, state)
-        return 1
-    item["route"] = chosen
-    item["status"] = "filed" if files else {"ask": "asked", "drop": "dropped"}[chosen]
-    if chosen == "drop":
-        what, reason = f"item {ident} {item['title']}", why or "dropped by the conductor"
-        at = now.isoformat(timespec="seconds")
-        state["dropped"].append({"what": what, "at": at, "reason": reason})
-    write_outcome(dirs, intent, f"{item['status']} {ident}")
-    write_state(folder, state)
-    print(f"kgme intake: {item['status']}: {intake.item_line(ident, item)}")
-    return 0
-
-
-def run_act(
-    base: Path, settings: dict, ident: str, route: str = "", why: str = "",
-    now: datetime | None = None,
-) -> int:  # fmt: skip
-    refused = ledger.read_worktree_refusal(base)
-    if refused:
-        print(f"kgme intake: {refused}", file=sys.stderr)
-        return 2
-    now = now or datetime.now().astimezone()
-    folder, dirs = read_folder(base, settings), ledger.read_base_dirs(settings, base)
-    lock = write_lock(folder)
-    if lock is None:
-        print("kgme intake: another intake run is going; try again", file=sys.stderr)
-        return 2
-    try:
-        state = read_state(folder)
-        mark_filed(state, read_filed(dirs))
-        item = state["items"].get(ident)
-        if item is None:
-            print("kgme intake: no such item", file=sys.stderr)
-            return 2
-        if item["status"] != "pending":
-            print(f"kgme intake: already {item['status']}: {intake.item_line(ident, item)}")
-            item["changed"] = False
-            write_state(folder, state)
-            return 0
-        chosen = route or item.get("filing", item)["route"]
-        if "filing" in item and chosen != item["filing"]["route"]:
-            print(f"kgme intake: {ident} was being filed; finish that first", file=sys.stderr)
-            return 2
-        if chosen not in intake.ROUTES[: intake.ROUTES.index(item["route"]) + 1]:
-            print(f"kgme intake: the rule gave {ident} {item['route']}, no more", file=sys.stderr)
-            return 2
-        return run_choice(base, settings, folder, state, ident, chosen, why, now)
-    finally:
-        os.close(lock)
+    summary = "; ".join(f"{name} {count}" for name, count in counts.items()) or "nothing new"
+    write_outcome(dirs, intent, summary, "transient" if counts["failed"] else "")
+    print(f"kgme intake: {summary}")
+    return 1 if counts["failed"] else 0

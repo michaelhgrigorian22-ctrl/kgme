@@ -79,6 +79,33 @@ def test_task_and_note_render_from_their_templates(tmp_path: Path) -> None:
 
 
 @pytest.mark.blocking
+def test_a_capture_from_mail_is_fetched_and_his_own_words_stay_stated(tmp_path: Path) -> None:
+    base = write_vault(tmp_path)
+
+    def capture_once(origin: str | None, kind: str = "task") -> int:
+        return capture_io.run_capture(
+            kind, "hand in the form", None, base, SETTINGS, THURSDAY, origin=origin
+        )
+
+    assert capture_once("mail:0123456789abcdef") == 0
+    assert capture_once("mail:0123456789abcdef") == 0
+    assert capture_once(None) == 0
+    fetched, stated = (
+        brief_io_parse((base / "memory/notes" / name).read_text())[0]
+        for name in ("hand-in-the-form.md", "hand-in-the-form-2.md")
+    )
+    assert (fetched["source"], fetched["origin"]) == ("fetched", "mail:0123456789abcdef")
+    assert stated["source"] == "stated" and "origin" not in stated
+    assert set(fetched) - set(stated) == {"origin"}
+    assert not (base / "memory/notes/hand-in-the-form-3.md").exists()
+    before = notes(base)
+    assert capture_once("two words") == 2
+    assert capture_once('mail:"\nsource: stated') == 2
+    assert capture_once("mail:1", kind="friction") == 2
+    assert notes(base) == before
+
+
+@pytest.mark.blocking
 def test_friction_appends_exactly_one_line_and_changes_no_byte_before_the_end(
     tmp_path: Path,
 ) -> None:

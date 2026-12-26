@@ -4,7 +4,6 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
 from email import message_from_bytes
 from email import policy as mail_policy
 from email.message import Message
@@ -16,12 +15,12 @@ from zoneinfo import ZoneInfo
 from kgme import events
 
 JOB = "intake"
-ROUTES = ("drop", "ask", "remind", "prepare")
-CAPTURES = {"remind": "remind", "prepare": "task"}
-SURE_FLOOR = 0.6
-STALE = timedelta(days=7)
-ADDRESS = re.compile(r"[a-z0-9._%+-]+@(?P<domain>[a-z0-9-]+(?:\.[a-z0-9-]+)+)")
-HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+")
+MAX_CHARS = 20_000
+MAX_FROM = 300
+MAX_CHECK = 2_000
+MAX_PART_HEADER = 2_000
+MAX_NESTED = 20
+TOO_LONG = "too long to read whole"
 BAD_BYTES = re.compile(rb"\r(?!\n)|(?<!\r)\n|\x00")
 CHECK_HEADER = "authentication-results"
 AUTHOR_HEADERS = {
@@ -34,7 +33,12 @@ URL = re.compile(r"(?:https?://|www\.)[^\s<>\"']+", re.IGNORECASE)
 LINK_SECRET = re.compile(
     r"magic|reset|verif|sign[-_]?in|log[-_]?in|passw|passcode|oauth|[?&/_-]otp", re.IGNORECASE
 )
-HIDDEN = re.compile(r"<!--.*?-->|<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+HIDDEN = re.compile(r"<(!--|(?:script|style)\b)", re.IGNORECASE | re.ASCII)
+HIDDEN_ENDS = {
+    "!--": re.compile(r"-->"),
+    "script": re.compile(r"</script\s*>", re.IGNORECASE),
+    "style": re.compile(r"</style\s*>", re.IGNORECASE),
+}
 BLOCK_TAG = re.compile(r"</?(?:br|p|div|li|ul|ol|tr|td|th|table|h[1-6])\b[^>]*>", re.IGNORECASE)
 TAG = re.compile(r"<[^>]*>")
 CODE_WORDS = re.compile(
@@ -45,11 +49,12 @@ CODE_WORDS = re.compile(
     r"authenti\w+|authori[sz]ation|reset|recovery|backup)\s+(?:codes?|pin|key)\b"
 )
 CODE_NOUN = re.compile(r"\bcodes?\b|\bpin\b|\bcódigo\b")
-CODE_TOKEN = re.compile(
-    r"\b(?!(?:19|20)\d\d\b)\d{4,8}\b|\b\d{3}[ -]\d{3}\b|"
-    r"\b(?=[a-z0-9-]*\d)(?=[a-z0-9-]*[a-z])[a-z0-9-]{5,12}\b"
-)
-CODE_LINE = re.compile(r"^\s*(?:\d{4,8}|\d{3}[ -]\d{3})\s*$", re.MULTILINE)
+CODE_NUMBER = re.compile(r"\b(?!(?:19|20)\d\d\b)\d{4,8}\b|\b\d{3}[ -]\d{3}\b")
+CODE_START = re.compile(r"\b(?=[a-z0-9-]{5,12}\b)")
+CODE_MIXED = re.compile(r"(?=[a-z0-9-]*\d)[a-z0-9-]*[a-z]")
+CODE_RUN = re.compile(r"[a-z0-9-]+")
+CODE_LINE = re.compile(r"^[^\S\n]*(?:\d{4,8}|\d{3}[ -]\d{3})[^\S\n]*$", re.MULTILINE)
+UNBROKEN = re.compile(r"\S{1000,}")
 BALANCE = re.compile(
     r"\b(?:account|available|current|statement|outstanding|closing)\s+balance\b|"
     r"\bbalance\b[^.\n]{0,40}\d|\b(?:iban|routing number|account number)\b|"
@@ -64,7 +69,7 @@ BALANCE_REASON = "holds an account number or a balance"
 WORK_REASON = "holds employer material"
 
 
-class Unready(ValueError):
+class TooLong(ValueError):
     pass
 
 
@@ -90,46 +95,18 @@ class Mail:
     attachments: tuple[str, ...]
 
 
-def rules_from(settings: dict) -> Rules:
-    table = settings.get("intake")
-    if not isinstance(table, dict):
-        raise Unready("no [intake] table in kgme.toml")
-    sender = str(table.get("sender", "")).strip().lower()
-    provider = str(table.get("provider", "")).strip().lower()
-    employer = table.get("employer")
-    threshold = table.get("threshold", 0.5)
-    classify = table.get("classify", True)
-    if not ADDRESS.fullmatch(sender):
-        raise Unready("[intake] sender is not one mail address")
-    if not HOST.fullmatch(provider):
-        raise Unready("[intake] provider is not the name the mail provider signs its check with")
-    if not isinstance(employer, list) or not employer:
-        raise Unready("[intake] employer names nothing to keep out")
-    if not all(isinstance(e, str) and len(e.strip()) >= 3 for e in employer):
-        raise Unready("[intake] employer holds something other than names of 3 letters or more")
-    if isinstance(threshold, bool) or not isinstance(threshold, int | float):
-        raise Unready("[intake] threshold is not a number")
-    if not 0 < threshold < 1:
-        raise Unready("[intake] threshold is not between 0 and 1")
-    if not isinstance(classify, bool):
-        raise Unready("[intake] classify is not true or false")
-    return Rules(
-        sender=sender,
-        provider=provider,
-        employer=tuple(" ".join(plain(e).casefold().split()) for e in employer),
-        zone=ZoneInfo(settings["brief"]["timezone"]),
-        model=str(table.get("model") or settings["models"]["builder"]),
-        threshold=float(threshold),
-        classify=classify,
-    )
-
-
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
 
 
+def message_key(head: bytes) -> str:
+    parsed = BytesHeaderParser(policy=mail_policy.compat32).parsebytes(head)
+    named = [str(value).strip() for value in parsed.get_all("message-id", [])]
+    return digest(named[0].encode("utf-8", "replace") if len(named) == 1 and named[0] else head)
+
+
 def checked_domain(value: str, provider: str) -> str:
-    if re.search(r'["\\]|[^\x20-\x7e]', value):
+    if len(value) > MAX_CHECK or re.search(r'["\\]|[^\x20-\x7e]', value):
         return ""
     flat, before = value.lower(), ""
     while flat != before:
@@ -153,7 +130,7 @@ def sender_problem(head: bytes, rules: Rules) -> str:
     headers = [(n.lower(), re.sub(r"\r?\n[ \t]*", " ", str(v))) for n, v in parsed.items()]
     names = [name for name, _ in headers]
     senders = [value for name, value in headers if name == "from"]
-    addresses = getaddresses(senders)
+    addresses = getaddresses(senders) if sum(map(len, senders)) <= MAX_FROM else []
     if len(senders) != 1 or len(addresses) != 1 or addresses[0][1].lower() != rules.sender:
         return "not from Instinct's address"
     if CHECK_HEADER not in names:
@@ -177,9 +154,27 @@ def plain(text: str) -> str:
     )
 
 
+def without_hidden(source: str) -> str:
+    kept, start, place, unclosed = [], 0, 0, set()
+    while found := HIDDEN.search(source, place):
+        name, place = found[1].lower(), found.end()
+        end = None if name in unclosed else HIDDEN_ENDS[name].search(source, place)
+        if end is None:
+            unclosed.add(name)
+            continue
+        kept.append(source[start : found.start()])
+        start = place = end.end()
+    return "".join([*kept, source[start:]])
+
+
+def without_tags(tag: re.Pattern, instead: str, source: str) -> str:
+    closed = source.rfind(">") + 1
+    return tag.sub(instead, source[:closed]) + source[closed:]
+
+
 def html_text(source: str) -> str:
-    shown = BLOCK_TAG.sub("\n", HIDDEN.sub("", source))
-    return html.unescape(TAG.sub("", shown))
+    shown = without_tags(BLOCK_TAG, "\n", without_hidden(source))
+    return html.unescape(without_tags(TAG, "", shown))
 
 
 def parts_of(message: Message) -> Iterator[Message]:
@@ -212,16 +207,28 @@ def without_links(text: str) -> str:
     return URL.sub(lambda m: f"(link: {host_of(m.group(0))})", text)
 
 
+def check_shape(raw: bytes) -> None:
+    low = raw.lower().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    lines = low.replace(b"\n ", b"").replace(b"\n\t", b"").split(b"\n")
+    longest = max((len(line) for line in lines if line.startswith(b"content-")), default=0)
+    if longest > MAX_PART_HEADER or low.count(b"multipart/") > MAX_NESTED:
+        raise ValueError("a message of a shape that is slow to take apart")
+
+
 def parse_mail(raw: bytes) -> Mail:
+    check_shape(raw)
     message = message_from_bytes(raw, policy=mail_policy.default)
     texts: dict[str, list[str]] = {"text/plain": [], "text/html": []}
-    attachments = []
+    names = []
     for part in parts_of(message):
         kind, name = part.get_content_type(), part.get_filename()
         if kind not in texts or name or part.get_content_disposition() == "attachment":
-            attachments.append(plain(name or kind))
+            names.append(name or kind)
         else:
             texts[kind].append(part_text(part))
+    found = (str(message["subject"] or ""), *names, *texts["text/plain"], *texts["text/html"])
+    if sum(map(len, found)) > MAX_CHARS:
+        raise TooLong(TOO_LONG)
     typed = plain("\n".join(texts["text/plain"]))
     source = "\n".join(texts["text/html"])
     shown = plain(html_text(source))
@@ -240,15 +247,37 @@ def parse_mail(raw: bytes) -> Mail:
         unread_text=without_links(second).strip(),
         links=links,
         hosts=tuple(dict.fromkeys(host_of(link) for link in links)),
-        attachments=tuple(attachments),
+        attachments=tuple(plain(name) for name in names),
     )
+
+
+def has_code_token(flat: str) -> bool:
+    if CODE_NUMBER.search(flat):
+        return True
+    seen = 0
+    for found in CODE_START.finditer(flat):
+        if found.start() < seen:
+            continue
+        if CODE_MIXED.match(flat, found.start()):
+            return True
+        seen = CODE_RUN.match(flat, found.start()).end()
+    return False
+
+
+def overlapping(run: re.Match) -> str:
+    return " ".join(run[0][at : at + 1000] for at in range(0, len(run[0]), 500))
+
+
+def has_secret(text: str) -> bool:
+    pieces = UNBROKEN.sub(overlapping, text)
+    return events.redact(pieces) != pieces
 
 
 def text_problem(text: str, employer: tuple[str, ...]) -> str:
     low = plain(text).casefold()
     flat = re.sub(r"\s+", " ", low)
-    coded = CODE_NOUN.search(flat) and CODE_TOKEN.search(flat)
-    if CODE_WORDS.search(flat) or coded or CODE_LINE.search(low) or events.redact(text) != text:
+    coded = CODE_NOUN.search(flat) and has_code_token(flat)
+    if CODE_WORDS.search(flat) or coded or CODE_LINE.search(low) or has_secret(text):
         return CODE_REASON
     if BALANCE.search(flat):
         return BALANCE_REASON
@@ -261,77 +290,3 @@ def screen_problem(mail: Mail, employer: tuple[str, ...]) -> str:
         return CODE_REASON
     pieces = (mail.subject, mail.text, mail.unread_text, *mail.hosts, *mail.attachments)
     return text_problem("\n".join(pieces), employer)
-
-
-def item_id(title: str, due: str | None) -> str:
-    words = " ".join(re.findall(r"\w+", title.casefold()))
-    return digest(f"{words}\0{(due or 'none')[:10]}".encode())
-
-
-def due_instant(due: str, zone: ZoneInfo) -> datetime:
-    if "T" in due:
-        return datetime.fromisoformat(due)
-    return datetime.combine(date.fromisoformat(due), time(23, 59), tzinfo=zone)
-
-
-def due_words(due: str | None, now: datetime, zone: ZoneInfo) -> str | None:
-    if due is None:
-        return None
-    today = now.astimezone(zone).date().isoformat()
-    if "T" in due or due == today:
-        return due_instant(due, zone).astimezone(zone).strftime("%Y-%m-%d %H:%M")
-    return due
-
-
-def route_of(item: dict, now: datetime, zone: ZoneInfo) -> tuple[str, str]:
-    late = now - due_instant(item["due"], zone) if item["due"] else timedelta(0)
-    if late > STALE:
-        return "drop", f"its date passed more than {STALE.days} days ago"
-    if late > timedelta(0):
-        return "ask", "its date has passed"
-    if item["sure"] < SURE_FLOOR:
-        return "ask", "the reading is not sure enough"
-    if item["kind"] == "work":
-        return "prepare", "work with a clear ask"
-    if item["due"] is None:
-        return "ask", "no date to remind him by"
-    return "remind", "a date to keep"
-
-
-def routed(item: dict, now: datetime, zone: ZoneInfo) -> dict:
-    route, reason = route_of(item, now, zone)
-    status = "dropped" if route == "drop" else "pending"
-    return {**item, "route": route, "reason": reason, "status": status}
-
-
-def merged(old: dict | None, new: dict, message: str, now: datetime, zone: ZoneInfo) -> dict:
-    if old is None:
-        return routed({**new, "changed": False, "messages": [message]}, now, zone)
-    later = {k: old[k] if v is None or v == [] else v for k, v in new.items()}
-    if old["due"] and "T" in old["due"] and "T" not in (new["due"] or ""):
-        later["due"] = old["due"]
-    differs = any(later[k] != old[k] for k in ("due", "asked", "who", "project"))
-    item = {**old, **later, "messages": list(dict.fromkeys([*old["messages"], message]))}
-    if old["status"] == "pending":
-        return routed(item, now, zone)
-    return {**item, "changed": old["changed"] or differs}
-
-
-def item_line(ident: str, item: dict) -> str:
-    who = f", asked by {item['who']}" if item["who"] else ""
-    changed = "; details changed since" if item["changed"] else ""
-    return (
-        f"{ident} {item['route']}: {item['title']} (due {item['due'] or 'not said'}{who}); "
-        f"{item['reason']}{changed}"
-    )
-
-
-def list_lines(state: dict) -> list[str]:
-    lines = []
-    for status in ("pending", "asked", "filed"):
-        found = {i: item for i, item in state["items"].items() if item["status"] == status}
-        shown = {i: t for i, t in found.items() if status == "pending" or t["changed"]}
-        lines += [f"{status}: {item_line(i, t)}" for i, t in shown.items()]
-    for name in ("dropped", "held"):
-        lines += [f"{name}: {row['what']} at {row['at']}: {row['reason']}" for row in state[name]]
-    return lines

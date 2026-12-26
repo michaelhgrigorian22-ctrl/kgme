@@ -50,6 +50,7 @@ IN_DAYS = re.compile(r"^in (?P<n>\d{1,3}) (?P<unit>days?|weeks?)$")
 ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 LAST_HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+ORIGIN = re.compile(r"[A-Za-z0-9:/._-]+")
 
 
 class Unreadable(ValueError):
@@ -197,8 +198,23 @@ def slug(words: str) -> str:
     return stem
 
 
+def check_origin(kind: str, origin: str | None) -> None:
+    if origin is None:
+        return
+    if kind not in TEMPLATES:
+        raise Unreadable(f"only a new note names where it came from, not {kind}")
+    if not ORIGIN.fullmatch(origin):
+        raise Unreadable("the origin is not one plain word")
+
+
 def render_item(
-    kind: str, words: str, template: str, ident: str, now: str, due: str | None
+    kind: str,
+    words: str,
+    template: str,
+    ident: str,
+    now: str,
+    due: str | None,
+    origin: str | None = None,
 ) -> Item:
     """The new note from its template: the frontmatter keys in the template's order, with
     `id`, `created`, `modified`, `source`, `author`, and `due` set and every other value the
@@ -213,7 +229,7 @@ def render_item(
         "id": ident,
         "created": now,
         "modified": now,
-        "source": "stated",
+        "source": "stated" if origin is None else f'fetched\norigin: "{origin}"',
         "author": "kgme",
     }
     if kind in DUE_KINDS:
