@@ -16,11 +16,12 @@ import shutil
 import string
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kgme import config, events, ledger, paths, review_parse
+from kgme import config, events, gate, ledger, paths, review_parse
 
 AUDIT_ID = re.compile(r"^id:\s*AUDIT-(\d{4})", re.MULTILINE)
 REVIEWER_TIMEOUT_SECONDS = 600
@@ -165,7 +166,7 @@ def read_text(path: Path) -> str:
 # assumptions, the rest the inherited KGME_LOOP_* and KGME_TEST_STREAMS)
 GATE_STRIPS = (
     "KGME_LOOP", "KGME_TEST_STREAMS", "KGME_GUARD_ROOT", "VIRTUAL_ENV", "UV_NO_SYNC",
-    "UV_CACHE_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
+    "UV_CACHE_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", gate.SCOPE_VARIABLE,
 )  # fmt: skip
 
 
@@ -177,12 +178,14 @@ def gate_env(environ: dict[str, str]) -> dict[str, str]:
 def run_make_check(root: Path, since: str | None = None) -> tuple[int, str, str]:
     before = run_tree_snapshot(root)
     argv = ["make", "check", *([f"{HOOK_ERRORS_SINCE}={since}"] if since else [])]
-    done = subprocess.run(
-        argv, capture_output=True, text=True, cwd=root, env=gate_env(dict(os.environ))
-    )
+    env = gate_env(dict(os.environ)) | {gate.SCOPE_VARIABLE: gate.DIFF}
+    started = time.monotonic()
+    done = subprocess.run(argv, capture_output=True, text=True, cwd=root, env=env)
+    note = gate.trailer(time.monotonic() - started, gate.scope_of(done.stdout))
     after = run_tree_snapshot(root) if before else ""
     tree = before if before and before == after else ""
-    return done.returncode, done.stdout[-2000:] + done.stderr[-2000:], tree
+    output = done.stdout[-2000:] + done.stderr[-2000:]
+    return done.returncode, f"{output.rstrip()}\n{note}\n", tree
 
 
 def run_tree_snapshot(root: Path) -> str:
