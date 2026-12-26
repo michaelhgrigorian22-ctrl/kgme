@@ -5,7 +5,9 @@ created: 2026-12-25T23:20:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-26T02:29:19-08:00
+report: docs/audit/2026-12-25-intake-bad-rows.md
 depends_on: [HANDOFF-0154, HANDOFF-0165]
 ---
 
