@@ -287,9 +287,13 @@ def run_task(
             nous_worker.check_model(review.nous_model(key), places)
         denied = cheap.read_denied_roots(settings, main)
         mains = [main.resolve(), paths.root().resolve()]
+        opened = cheap.read_run_places() if remote else ()
+        if remote:
+            coming = cheap.read_work_dir(settings, main) / f"cheap-{run}"
+            cheap.check_places([lane.tree.resolve(), coming.resolve(), *opened], denied)
 
         def run_acceptance() -> tuple[int, str]:
-            return cheap.run_red(lane.tree, mains, settings, lane.acceptance, denied)
+            return cheap.run_red(lane.tree, mains, settings, lane.acceptance, denied, opened)
 
         status, output = run_acceptance()
         if status == 0:
@@ -300,7 +304,7 @@ def run_task(
         model, fenced = key, denied
 
         def run_export() -> tuple[int, str]:
-            return cheap.run_red(export, mains, settings, lane.acceptance, fenced)
+            return cheap.run_red(export, mains, settings, lane.acceptance, fenced, opened)
 
         if remote:
             fenced = [*denied, *nous_worker.read_others(export, lane.tree)]
@@ -334,7 +338,7 @@ def run_task(
     reason = absent
     if not absent:
         try:
-            fix = cheap.write_fix(export, main, settings, run, lane.acceptance, fenced)
+            fix = cheap.write_fix(export, main, settings, run, lane.acceptance, fenced, opened)
 
             def run_kept() -> int:
                 code, text = run_acceptance()
