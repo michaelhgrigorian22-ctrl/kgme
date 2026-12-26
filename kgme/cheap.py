@@ -21,6 +21,7 @@ import hashlib
 import io
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 from collections.abc import Iterable
@@ -41,6 +42,10 @@ RED_TIMEOUT = 900
 GIT_TIMEOUT = 300
 SHELL_SYNTAX = ";&|<>`$\n"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|API_?KEY|PRIVATE_?KEY", re.IGNORECASE)
+VOLUMES = Path("/Volumes")
+READS = "file-read* file-link file-clone"
+HOMELESS = {"GIT_CONFIG_GLOBAL": "/dev/null", "UV_NO_CONFIG": "1"}
 IDENTITY = ("-c", "user.name=kgme", "-c", "user.email=kgme@localhost")
 
 
@@ -161,7 +166,41 @@ def build_name_regex(glob: str) -> str:
     return "^.*/" + re.escape(glob).replace(r"\*", "[^/]*") + "$"
 
 
-def build_red_profile(export: Path, mains: list[Path], denied: list[Path], names: list[str]) -> str:
+def build_home_fence(home: Path, places: list[Path]) -> str:
+    def named(kind: str, found: Iterable[Path]) -> str:
+        return " ".join(f"({kind} {quote_sbpl(p)})" for p in found)
+
+    above = dict.fromkeys(parent for place in places for parent in place.parents)
+    return (
+        f"(deny {READS} {named('subpath', [home, VOLUMES])})\n"
+        f"(allow file-read-metadata {named('literal', above)})\n"
+        f"(allow {READS} {named('subpath', places)})\n"
+    )
+
+
+def read_run_places() -> tuple[Path, ...]:
+    uv = shutil.which("uv")
+    if not uv:
+        raise ValueError("uv is not on the PATH")
+    pythons = subprocess.run(
+        [uv, "python", "dir"], capture_output=True, text=True, check=True, timeout=GIT_TIMEOUT
+    ).stdout.strip()
+    if not Path(pythons).is_absolute():
+        raise ValueError(f"`uv python dir` names no folder: {pythons!r}")
+    return Path(uv).absolute(), Path(uv).resolve(), Path(pythons).resolve()
+
+
+def check_places(places: Iterable[Path], denied: list[Path]) -> None:
+    home = Path.home().resolve()
+    for place in places:
+        held = [r for r in denied if r.is_relative_to(place) or place.is_relative_to(r)]
+        if held or home.is_relative_to(place):
+            raise ValueError(f"{place} may not be opened to the run: {[*held, home][0]} is closed")
+
+
+def build_red_profile(
+    export: Path, mains: list[Path], denied: list[Path], names: list[str], fence: str = ""
+) -> str:
     """Pure: the Seatbelt profile the launcher's own run of the red command runs under. That
     run executes code the session wrote, so it gets the session's fence (review F1): no
     network, no read under a denied root or of a file a name pattern covers (cycle 2 F1),
@@ -180,23 +219,34 @@ def build_red_profile(export: Path, mains: list[Path], denied: list[Path], names
         "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n"
         f"(allow file-write* {allowed})\n(deny file-write* {checkouts})\n"
         f"(allow file-write* (subpath {quote_sbpl(export)}))\n"
-        f"(deny file-read* {' '.join(refused)})\n"
+        f"(deny file-write* (literal {quote_sbpl(export)}))\n"
+        f"(deny file-write* (subpath {quote_sbpl(export / '.git')}))\n"
+        f"{fence}(deny file-read* {' '.join(refused)})\n"
     )
 
 
 def run_red(
-    where: Path, mains: list[Path], settings: dict, red: str, denied: list[Path]
+    where: Path,
+    mains: list[Path],
+    settings: dict,
+    red: str,
+    denied: list[Path],
+    opened: tuple[Path, ...] = (),
 ) -> tuple[int, str]:
     import os
 
     from kgme import session
 
-    profile = build_red_profile(where.resolve(), mains, denied, read_denied_names(settings))
+    root, names = where.resolve(), read_denied_names(settings)
+    fence = build_home_fence(Path.home().resolve(), [root, *opened]) if opened else ""
+    profile = build_red_profile(root, mains, denied, names, fence)
     argv = [SANDBOX_EXEC, "-p", profile, *read_red_argv(red)]
+    env = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k)}
+    env |= HOMELESS if opened else {}
     try:
         ran = subprocess.run(
             argv, cwd=where, capture_output=True, text=True, timeout=RED_TIMEOUT,
-            env=os.environ | session.uv_env(where),
+            env=env | session.uv_env(where),
         )  # fmt: skip
         return ran.returncode, ran.stdout + ran.stderr
     except subprocess.TimeoutExpired:
@@ -204,7 +254,13 @@ def run_red(
 
 
 def write_fix(
-    export: Path, main: Path, settings: dict, run: str, red: str, denied: list[Path]
+    export: Path,
+    main: Path,
+    settings: dict,
+    run: str,
+    red: str,
+    denied: list[Path],
+    opened: tuple[Path, ...] = (),
 ) -> dict:
     """Effect: the session's change as `fix.patch` (every file, new ones included, against
     the export's one commit) and the red command's final output, run under
@@ -223,7 +279,7 @@ def write_fix(
     ).stdout  # fmt: skip
     (out / "fix.patch").write_bytes(patch)
     mains = [main.resolve(), paths.root().resolve()]
-    status, output = run_red(export, mains, settings, red, denied)
+    status, output = run_red(export, mains, settings, red, denied, opened)
     (out / "red.txt").write_text(f"$ {red}\nexit {status}\n\n{output}", encoding="utf-8")
     return {
         "patch": (out / "fix.patch").relative_to(main).as_posix(),

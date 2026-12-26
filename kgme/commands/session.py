@@ -10,7 +10,10 @@ def add_parser(subcommands: argparse._SubParsersAction) -> None:
     session_parser.add_argument("level", choices=("tight", "work", "loose"))
     session_parser.add_argument("--handoff", help="the handoff a loose run builds")
     session_parser.add_argument("--task", help="one task of a crew handoff, from its workspace")
-    session_parser.add_argument("--model", help="a code-class [models] key: the cheap lane (0053)")
+    session_parser.add_argument(
+        "--model",
+        help="a code-class [models] key, or nous:<id> with --handoff and --task: the cheap lane",
+    )
     session_parser.add_argument("--red", help="the cheap lane's red command, to make exit 0")
     session_parser.add_argument(
         "--table", action="store_true", help="work: print what each run of the task lane took"

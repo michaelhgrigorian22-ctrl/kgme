@@ -109,7 +109,7 @@ def read_route(
     provider has the data class `code`, else the level's own route; `ValueError` for any
     other use of a `code` model, or of `--model` and `--red` (HANDOFF-0053 §1: a `code`
     model is launched only through the cheap lane)."""
-    from kgme import cheap, classes
+    from kgme import cheap, classes, nous_send, review
 
     models = settings.get("models", {})
     provider = models.get("builder_provider", cheap.PROVIDER_DEFAULT)
@@ -125,6 +125,14 @@ def read_route(
         if red is not None:
             raise ValueError("--red is the cheap lane's: it needs --model <key>")
         return level
+    if review.route_for(model_key) == review.NOUS_ROUTE:
+        nous_send.check_name("model", review.nous_model(model_key))
+        if level == "work" and handoff and task and red is None and not extra:
+            return "lane"
+        raise ValueError(
+            f"--model {model_key} runs only as `kgme session work --model {model_key}`"
+            " with --handoff and --task, and no --red"
+        )
     data_class = cheap.read_model(settings, model_key, rows)[2]
     if data_class != cheap.CODE:
         raise ValueError(
