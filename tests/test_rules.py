@@ -4,7 +4,18 @@ from pathlib import Path
 import pytest
 from roletools import make_run_settings, role_text, write_repo
 
-from kgme import approve, atlas_read, cli, ledger, paths, roles_run, rules, rules_io, session_read
+from kgme import (
+    approve,
+    atlas_read,
+    cli,
+    ledger,
+    paths,
+    roles_io,
+    roles_run,
+    rules,
+    rules_io,
+    session_read,
+)
 from kgme import commit_io as committing
 from tests import test_land as toy
 from tests import test_yes as said
@@ -331,11 +342,45 @@ def test_a_loose_launch_carries_the_committed_rules_after_the_constitution(tmp_p
     assert opening.count("# The rules in force") == 1
 
 
-def test_a_page_that_does_not_parse_is_still_carried_whole(tmp_path: Path) -> None:
+@pytest.mark.parametrize("topics", [(), ("code",)])
+def test_a_page_that_does_not_parse_is_not_carried(tmp_path: Path, topics: tuple) -> None:
     base = write_role(tmp_path, PAGE + "a loose line\n")
-    assert "`data.acme`" in rules_io.read_carried(base)
+    toy.write(base, "CLAUDE.md", "# Constitution\n")
+    toy.git(base, "add", "CLAUDE.md")
+    toy.git(base, "-c", "user.name=t", "-c", "user.email=t@l", "commit", "-qm", "c")
     with pytest.raises(ValueError):
-        rules_io.read_carried(base, ("code",))
+        rules_io.read_carried(base, topics)
+    text, record = session_read.read_carried_prompt(base, base, make_run_settings(), None)
+    assert "`data.acme`" not in text and rules.PAGE not in record["carried"]
+    assert "ValueError" in record["rules_error"] and "rules_sha256" not in record
+    opening, said = roles_run.read_opening(base, text, topics)
+    assert opening == text and "ValueError" in said["rules_error"]
+
+
+@pytest.mark.parametrize("topic", ["land", "review"])
+def test_every_rule_of_landing_and_review_is_held(topic: str) -> None:
+    assert rules.is_held(f"{topic}.green", "Green work lands itself.")
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["publish", "Publishes", "published", "publishing", "publication", "republish", "submit",
+     "submits", "submitted", "submitting", "submission", "resubmit", "sign", "signs", "signed",
+     "signing", "signature", "signatures", "signatory", "sign-off", "countersign"],
+)  # fmt: skip
+def test_the_acts_done_in_his_name_are_held_in_every_form(said: str) -> None:
+    assert rules.is_held("code.new", f"Agents may {said} reports.")
+    assert rules.is_held(f"code.{said.lower()}", "Reports are short.")
+
+
+def test_a_word_that_only_looks_like_one_is_not_held() -> None:
+    assert not rules.is_held("code.new", "A signal is designed, assigned and public.")
+
+
+def test_a_role_may_name_its_topics(tmp_path: Path) -> None:
+    base = write_role(tmp_path, PAGE, rules=["code"])
+    found = [f.line() for f in roles_io.read_findings(base, make_run_settings())]
+    assert not [line for line in found if "not in the registry" in line]
 
 
 def test_the_command_acts_on_this_checkout_by_default(base: Path, monkeypatch, capsys) -> None:

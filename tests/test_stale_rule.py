@@ -61,6 +61,28 @@ def test_a_pattern_that_cannot_be_searched_for_is_refused(pattern: str) -> None:
     assert pattern_problem(pattern)
 
 
+@pytest.mark.parametrize(
+    "pattern",
+    ["work ?on", "work *on", "work +on", "work {0,1}on", "work {2}on", "work[ -]on", "work [oi]n",
+     "wor[kd] on", "work[^ ]on", "work[] ]on"],
+)  # fmt: skip
+def test_a_quantifier_or_a_class_that_touches_a_space_is_refused(pattern: str) -> None:
+    assert "space" in pattern_problem(pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern,said",
+    [(r'nous\S? (is out|= "none")', "Nous is out"),
+     (r"provider but Anthropic|content (goes through it|through Nous)|work (runs )?on (the )?"
+      ".anthropic.", "work on 'anthropic'"),
+     (r"work \[on\] it", "work [on] it"), ("limit = {none}", "limit = {none}"),
+     ("(work )?on call", "on call"), ("wor[kd]s on", "words on")],
+)  # fmt: skip
+def test_a_pattern_whose_spaces_stand_alone_still_matches(pattern: str, said: str) -> None:
+    assert pattern_problem(pattern) == ""
+    assert rows("CLAUDE.md", said, Replaced("data.acme", pattern))
+
+
 def test_a_plain_phrase_and_an_expression_are_patterns() -> None:
     assert pattern_problem("nothing through acme") == ""
     assert pattern_problem('acme = "(none|diff)"') == ""

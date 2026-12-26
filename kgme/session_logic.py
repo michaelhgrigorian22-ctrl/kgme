@@ -13,7 +13,13 @@ Side effects: none.
 import hashlib
 import json
 import os
-from pathlib import Path
+import re
+from collections.abc import Iterable, Mapping
+from itertools import takewhile
+from pathlib import Path, PurePosixPath
+from types import MappingProxyType
+
+from kgme.hooks import guard
 
 LEVELS = {"tight": "plan", "work": "auto", "loose": "dontAsk"}
 TEMPLATES = Path("control") / "policy" / "sessions"
@@ -33,6 +39,9 @@ EXTRA_FLAGS = {"--verbose": 0, "--output-format": 1, "--input-format": 1}
 FILES_WITHOUT_SUFFIX = ("Makefile",)
 AUTHORS = ("cowork", "michou")
 PROJECT_DIR = "$CLAUDE_PROJECT_DIR"
+EDIT_LINE = re.compile(r"Edit\(/(?P<pattern>[A-Za-z0-9._-]+(?:/[A-Za-z0-9._*-]+)*)\)")
+PLAIN_PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
+NO_SWAPS: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 def sha256_text(text: str) -> str:
@@ -141,7 +150,62 @@ def build_argv(
     return argv + list(extra)
 
 
-def carry_policy(rendered: dict, policy: dict, main: Path) -> tuple[dict, str]:
+def opened_outputs(
+    entries: tuple[str, ...], workspace: Path, human: tuple[str, ...], closed: tuple[str, ...]
+) -> tuple[str, ...]:
+    return tuple(
+        entry
+        for entry in dict.fromkeys(entries)
+        if not is_folder(entry)
+        and guard.exact_entry(entry, workspace, entries) == entry
+        and guard.is_human_path(workspace / entry, workspace, human)
+        and not guard.is_never_opened(entry, closed)
+    )
+
+
+def covers(line: str, path: str) -> bool:
+    found = EDIT_LINE.fullmatch(line)
+    if found is None:
+        return False
+    named = PurePosixPath(guard.folded(path))
+    pattern = guard.folded(found["pattern"])
+    return any(part.full_match(pattern) for part in (named, *named.parents))
+
+
+def line_root(line: str) -> str:
+    found = EDIT_LINE.fullmatch(line)
+    if found is None:
+        raise ValueError(f"{line} names no path from the repository's root")
+    return "/".join(takewhile(lambda part: "*" not in part, found["pattern"].split("/")))
+
+
+def opened_lines(deny: list[str], opened: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+    freed: dict[str, tuple[str, ...]] = {}
+    for entry in opened:
+        lines = [line for line in dict.fromkeys(deny) if covers(line, entry)]
+        if len(lines) != 1:
+            raise ValueError(f"{len(lines)} deny lines cover {entry}, not one")
+        freed[lines[0]] = (*freed.get(lines[0], ()), entry)
+    return freed
+
+
+def swap_lines(
+    freed: dict[str, tuple[str, ...]], listed: Iterable[str]
+) -> dict[str, tuple[str, ...]]:
+    listed = sorted(set(listed))
+    swaps = {}
+    for line, entries in freed.items():
+        others = [path for path in listed if path not in entries and covers(line, path)]
+        odd = [path for path in others if not PLAIN_PATH.fullmatch(path)]
+        if odd:
+            raise ValueError(f"{odd[0]!r} cannot be denied by its name")
+        swaps[line] = tuple(f"Edit(/{path})" for path in others)
+    return swaps
+
+
+def carry_policy(
+    rendered: dict, policy: dict, main: Path, swaps: Mapping[str, tuple[str, ...]] = NO_SWAPS
+) -> tuple[dict, str]:
     """Pure: `rendered` with the main checkout's policy carried in: its hooks, each command's
     `$CLAUDE_PROJECT_DIR` made the main checkout's absolute path, and its deny rules after the
     level's own, once each; `disableAllHooks` false. Returns it and the carried policy's sha256."""
@@ -154,10 +218,13 @@ def carry_policy(rendered: dict, policy: dict, main: Path) -> tuple[dict, str]:
         event: [{**group, "hooks": [pinned(h) for h in group.get("hooks", [])]} for group in groups]
         for event, groups in (policy.get("hooks") or {}).items()
     }
-    deny = list(dict.fromkeys(
-        [*(rendered.get("permissions") or {}).get("deny", []),
-         *(policy.get("permissions") or {}).get("deny", [])]
-    ))  # fmt: skip
+    carried_lines = [
+        kept
+        for line in (policy.get("permissions") or {}).get("deny", [])
+        for kept in swaps.get(line, (line,))
+    ]
+    own_lines = (rendered.get("permissions") or {}).get("deny", [])
+    deny = list(dict.fromkeys([*own_lines, *carried_lines]))
     carried = {**rendered, "hooks": hooks, "disableAllHooks": False}
     carried["permissions"] = {**(rendered.get("permissions") or {}), "deny": deny}
     digest = sha256_text(json.dumps({"hooks": hooks, "deny": deny}, sort_keys=True))

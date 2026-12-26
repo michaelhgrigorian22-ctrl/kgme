@@ -258,10 +258,4 @@ def read_carried(main: Path, topics: Iterable[str] = ()) -> str:
     text = read_committed(main)
     if text is None:
         raise FileNotFoundError(f"{main} has no committed {rules.PAGE}")
-    try:
-        page = rules.parse(text)
-    except ValueError:
-        if tuple(topics):
-            raise
-        return text
-    return rules.carried(page, topics)
+    return rules.carried(rules.parse(text), topics)

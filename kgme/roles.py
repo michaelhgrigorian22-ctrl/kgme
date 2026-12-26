@@ -39,7 +39,7 @@ FIELDS = (
     "escalates_to",
     "rubric",
 )
-OPTIONAL = ("profile",)
+OPTIONAL = ("profile", "rules")
 STRINGS = (
     "id",
     "department",
