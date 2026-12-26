@@ -19,6 +19,7 @@ MAX_CHARS = 20_000
 MAX_FROM = 300
 MAX_CHECK = 2_000
 MAX_PART_HEADER = 2_000
+MAX_SUBJECT = 2_000
 MAX_NESTED = 20
 TOO_LONG = "too long to read whole"
 BAD_BYTES = re.compile(rb"\r(?!\n)|(?<!\r)\n|\x00")
@@ -209,9 +210,12 @@ def without_links(text: str) -> str:
 
 def check_shape(raw: bytes) -> None:
     low = raw.lower().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    head = low.split(b"\n\n", 1)[0]
     lines = low.replace(b"\n ", b"").replace(b"\n\t", b"").split(b"\n")
     longest = max((len(line) for line in lines if line.startswith(b"content-")), default=0)
-    if longest > MAX_PART_HEADER or low.count(b"multipart/") > MAX_NESTED:
+    folded = head.replace(b"\n ", b"").replace(b"\n\t", b"").split(b"\n")
+    subject = max((len(line) for line in folded if line.startswith(b"subject:")), default=0)
+    if longest > MAX_PART_HEADER or subject > MAX_SUBJECT or low.count(b"multipart/") > MAX_NESTED:
         raise ValueError("a message of a shape that is slow to take apart")
 
 
