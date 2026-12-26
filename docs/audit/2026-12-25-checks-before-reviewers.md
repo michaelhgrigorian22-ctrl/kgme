@@ -145,14 +145,14 @@ In the tests, by line:
 - **Check 1** judges the results it is given. Tying a result to the exact tree it ran on belongs to the runner, in part two.
 
 ## How it was tested
-138 tests in `tests/test_checks.py`, each check with planted cases refused and clean ones passed. Only items 4, 5 and 8 ran red with their modules absent. The first run of item 1 was red on a parser bug, then green. Items 2, 3, 6 and 7 were written before their tests, so for those the planted cases are the only proof.
+138 tests, 24 for item 1 in `tests/test_accept.py` and 114 for items 2 to 8 in `tests/test_checks.py`, each check with planted cases refused and clean ones passed. Only items 4, 5 and 8 ran red with their modules absent. The first run of item 1 was red on a parser bug, then green. Items 2, 3, 6 and 7 were written before their tests, so for those the planted cases are the only proof.
 
-The first review cycle (AUDIT-0420) blocked on one point: the tests of item 1 sat in `tests/test_accept.py`, which is not in this task's Outputs. They are now in `tests/test_checks.py`, which is therefore over ADR-015's 300 lines.
+The first review cycle (AUDIT-0420) blocked on one point: the tests of item 1 sat in `tests/test_accept.py`, which was not in this task's Outputs. The conductor ruled that advisory on 2026-12-25, because HANDOFF-0147 names the file, so the tests of item 1 are there and only there. `tests/test_checks.py` is 436 lines, still over ADR-015's 300.
 
 `make check` in this sandbox passed lint and formatting, then failed on tests across the suite. The failures I saw were in the server tests, which need a network the sandbox denies. The review runs the same gate outside it.
 
 ## How to check it
-`uv run --frozen pytest -q tests/test_checks.py`
+`uv run --frozen pytest -q tests/test_checks.py tests/test_accept.py`
 
 ## How to remove it
-Delete `kgme/checks/` and `tests/test_checks.py`. Nothing else imports them.
+Delete `kgme/checks/`, `tests/test_checks.py` and `tests/test_accept.py`. Nothing else imports them.
