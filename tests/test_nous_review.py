@@ -110,6 +110,12 @@ UNREADABLE = {
     "PASS above a row with another id": reply(HEAD + ROW.replace("F1", "1"), "PASS"),
     "PASS above a short row": reply(HEAD + "| F1 | blocking | wrong |\n", "PASS"),
     "BLOCK with no blocking row": reply(HEAD, "BLOCK"),
+    "PASS above a blocking row with no leading pipe": reply(HEAD + ROW[2:], "PASS"),
+    "PASS above a row with no pipe at either end": reply(HEAD + ROW[2:-3] + "\n", "PASS"),
+    "PASS above a finding that is no row": reply(HEAD + "- **F1** blocking: wrong\n", "PASS"),
+    "PASS above a second findings section": CLEAN + reply(HEAD + ROW, "BLOCK"),
+    "PASS above a blocking row in another section": f"{CLEAN}\n## More\n{HEAD}{ROW}",
+    "a verdict of two words": reply(HEAD, "PASS, or BLOCK if F1 is real"),
     "a table with no verdict": f"## Findings\n{HEAD}{ROW}",
     "nothing": "",
 }
@@ -154,6 +160,22 @@ def test_a_provider_of_class_none_sends_nothing(monkeypatch, places) -> None:
     with pytest.raises(ValueError):
         go()
     assert send.calls == [] and recorded(places) == []
+
+
+@pytest.mark.blocking
+@pytest.mark.parametrize("rule", ["|---|---|---|---|---|", "---|---|---|---|---", "| :-- | --: |"])
+def test_the_header_the_rule_line_and_the_none_row_are_no_findings(rule: str) -> None:
+    head = f"| id | class | file:line | finding | fix |\n{rule}\n"
+    assert nous_review.count_rows(reply(head + "| (none) | | | | |\n", "PASS")) == 0
+    assert nous_review.count_rows(reply(head + ROW + ROW[2:], "BLOCK")) == 2
+
+
+@pytest.mark.blocking
+def test_a_task_suffix_is_taken_off_before_the_handoff_is_looked_up(monkeypatch, places) -> None:
+    send = Sender(CLEAN)
+    monkeypatch.setattr(nous_review.nous_send, "send", send)
+    nous_review.review(MODEL, f"{UNIT}:send", PATCH, places)
+    assert TOY in send.calls[0][1] and "`send`" in send.calls[0][1]
 
 
 @pytest.mark.blocking
