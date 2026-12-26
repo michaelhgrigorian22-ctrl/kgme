@@ -35,7 +35,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from kgme import clean_fs, conductor, events, ledger, paths, roles, roles_io, session
+from kgme import clean_fs, conductor, events, ledger, paths, roles, roles_io, session, session_read
 
 JOB = "agent:run"
 PARENT_ENV = "KGME_LOOP_PARENT"
@@ -117,6 +117,26 @@ def read_slice(base: Path, settings: dict, around: list[str]) -> tuple[str, str 
         return atlas_read.read_slice(base, settings, None, list(around), None).text, None
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         return "", f"{type(error).__name__}: {error}"[:200]
+
+
+def read_topics(data: dict) -> tuple[str, ...]:
+    named = data.get("rules", [])
+    if not isinstance(named, list) or not all(isinstance(topic, str) for topic in named):
+        raise ValueError("`rules` is a list of topics of docs/rules.md")
+    return tuple(named)
+
+
+def read_opening(main: Path, carried: str, topics: tuple[str, ...]) -> tuple[str, dict]:
+    whole, missing = session_read.read_rules(main)
+    if not whole:
+        return carried, {"rules_error": missing}
+    wanted, unknown = session_read.read_rules(main, topics)
+    if not wanted:
+        raise ValueError(unknown)
+    record = {"rules_topics": list(topics), "rules_sha256": session.sha256_text(wanted)}
+    if whole.strip() in carried:
+        return carried.replace(whole.strip(), wanted.strip(), 1), record
+    return "\n\n".join(p.rstrip("\n") for p in (carried, wanted) if p), record
 
 
 def read_runnable(base: Path, settings: dict, role_id: str) -> tuple[dict | None, str]:
@@ -201,8 +221,13 @@ def run_agent(
     slice_text, slice_error = read_slice(base, settings, list(data["slice"]))
     chain = roles.chain(role_id, roles_io.read_roles(base))[0]
     prompt = role_prompt(data, chain, skill, slice_text)
-    if launch.claude_md:
-        prompt = launch.claude_md + "\n" + prompt
+    try:
+        opening, rules_record = read_opening(main, launch.claude_md, read_topics(data))
+    except ValueError as error:
+        print(f"kgme agent: {role_id}: {error}", file=sys.stderr)
+        return 2
+    if opening:
+        prompt = opening.rstrip("\n") + "\n\n" + prompt
     prompt_file = paths.scratch_dir(settings, main) / "sessions" / run / "role.md"
     argv = with_tools(with_role(launch.argv, str(model), prompt_file, task, headless), tools)
     if dry_run:
@@ -215,7 +240,7 @@ def run_agent(
         "tools": tools, "settings_sha256": session.sha256_text(body),
         "role_prompt": prompt_file.relative_to(main).as_posix(),
         "role_prompt_sha256": session.sha256_text(prompt), "slice_error": slice_error,
-        **conductor.record(),
+        **rules_record, **conductor.record(),
     }  # fmt: skip
     intent = write_intent(main, settings, dirs, run, role_id, record)
     stage = "preparation"
