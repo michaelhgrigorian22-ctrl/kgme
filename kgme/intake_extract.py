@@ -266,7 +266,19 @@ def item_note(item: dict, message: str) -> str:
 
 
 def item_from_note(summary: str, at: str) -> dict:
-    route, kind, due, message, title = summary.split(" ", 4)
+    parts = summary.split(" ", 4)
+    if len(parts) < 5:
+        raise ValueError("an item note of another shape")
+    route, kind, due, message, title = parts
+    if route not in ("drop", "ask", "remind", "prepare"):
+        raise ValueError("an item note with an unknown route")
+    if due != "-":
+        if DAY.fullmatch(due):
+            date.fromisoformat(due)
+        elif "T" not in due:
+            raise ValueError("a due of another shape")
+        elif datetime.fromisoformat(due).utcoffset() is None:
+            raise ValueError("a due of another shape")
     empty = {"asked": "", "who": None, "project": None, "quote": "", "links": [], "attachments": []}
     status = "dropped" if route == "drop" else "pending"
     found = {"title": title, "kind": kind, "due": None if due == "-" else due, "sure": 1.0}
