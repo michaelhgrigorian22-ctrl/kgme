@@ -5,7 +5,9 @@ created: 2026-12-25T15:45:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T18:01:21-08:00
+report: docs/audit/2026-12-25-nous-in-the-loop.md
 depends_on: [HANDOFF-0145, HANDOFF-0150]
 ---
 
