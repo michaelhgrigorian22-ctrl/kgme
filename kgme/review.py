@@ -30,6 +30,11 @@ BEFORE_ROUTES = ""
 TREE_ROUTES = (BEFORE_ROUTES, "claude", "codex")
 NAME_PARTS = re.compile(r"[a-z]+|\d+")
 ALIAS_WORDS = {"latest"}
+OPEN_WEIGHT = re.compile(
+    r"(?<![a-z0-9])(?:deep[-_.\s]*seek|glm|qwen|kimi|mini[-_.\s]*max|llama|mistral|mixtral"
+    r"|hermes|gemma|gpt[-_.\s]*oss|nemotron|phi)(?![a-z])"
+)
+NEVER_REVIEWS = "is an open-weight model; it writes code and never reviews (data.open-weight)"
 NOT_RECORDED = "the ledger cannot hold this reviewer's name whole; nothing is sent"
 SECOND_TOKEN = " second=yes"
 FAILING_TOKEN = re.compile(r"\bfailing=(?P<count>\d+)")
@@ -136,6 +141,10 @@ def same_model(one: str, other: str) -> bool:
         return False
     words = [{p for p in found if not p.isdigit()} - ALIAS_WORDS for found in parts]
     return words[0] <= words[1] or words[1] <= words[0]
+
+
+def is_open_weight(name: str) -> bool:
+    return OPEN_WEIGHT.search(name.casefold()) is not None
 
 
 def route_for(reviewer: str) -> str:
