@@ -3,7 +3,7 @@ id: READER-RULES
 type: note
 status: active
 created: 2026-12-25T17:00:00-08:00
-modified: 2026-12-25T21:09:11-08:00
+modified: 2026-12-25T21:09:34-08:00
 author: claude-code
 source: stated
 tier: 2
@@ -80,9 +80,10 @@ Key, rule, source. `kgme rule set` replaces a line.
 
 ## models
 - `models.names` Rules name roles; a model id is a dated record or his pin. (ADR-039)
-- `models.pick` Use the cheapest qualified model whose data class admits the work; a new one earns its role in trials. (ADR-039)
+- `models.pick` He and the conductor instruct in detail; cheap qualified models code; top models review. (01MARC26QDRB5Q00F9ERSBR9WK, 2026-12-25)
 
 ## Replaced wording
 - `data.nous` `nous\S? (is out|= "none")`
 - `data.nous` `provider but Anthropic|content (goes through it|through Nous)|work (runs )?on (the )?.anthropic.`
 - `data.open-weight` `Open-weight models may build and review`
+- `models.pick` `cheapest qualified model whose data class admits`
