@@ -473,6 +473,141 @@ def test_the_real_sandbox_keeps_other_workspaces_from_the_output(
     assert "PermissionError" in lane.texts[1] and "private words" not in lane.texts[1]
 
 
+HIDDEN = "Documents/letter.txt"
+LOOKS = {
+    "its text": ("print(open(FILE).read())", "private words"),
+    "its folder": ("print(os.listdir(os.path.dirname(FILE)))", "'letter.txt'"),
+    "a link that is there": ("print(open('link').read())", "private words"),
+    "a linked folder": ("print(os.listdir('folder'))", "'letter.txt'"),
+    "a new link": ("(os.symlink(FILE, 'n'), print(open('n').read()))", "private words"),
+    "a hard link": ("(os.link(FILE, 'h'), print(open('h').read()))", "private words"),
+    "a clone": (
+        "(subprocess.run(['/bin/cp', '-c', FILE, 'c'], check=True, timeout=30),"
+        " print(open('c').read()))",
+        "private words",
+    ),
+}
+
+
+def look(tmp_path: Path, code: str, opened: tuple[Path, ...]) -> tuple[int, str]:
+    home = tmp_path / "home"
+    where = home / "Projects/work/export"
+    write(home, HIDDEN, "private words\n")
+    body = f"import os, subprocess\nFILE = {str(home / HIDDEN)!r}\nprint('started')\n{code}\n"
+    write(where, "probe.py", body)
+    for name, target in {"link": home / HIDDEN, "folder": home / "Documents"}.items():
+        (where / name).unlink(missing_ok=True)
+        (where / name).symlink_to(target)
+    python = Path(sys.executable).resolve()
+    return cheap.run_red(where, [], {}, f"{python} -B probe.py", [where / "absent"], opened)
+
+
+@pytest.mark.situation("input-path")
+@pytest.mark.parametrize(("code", "secret"), LOOKS.values(), ids=LOOKS.keys())
+def test_the_sandbox_hides_the_home_from_the_acceptance_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, secret: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    status, output = look(tmp_path, code, cheap.read_run_places())
+    assert status == 1 and "started" in output and "not permitted" in output, output
+    assert secret not in output
+
+
+def test_it_is_the_home_fence_that_hides_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for name in ("its text", "its folder", "a link that is there", "a linked folder"):
+        code, secret = LOOKS[name]
+        status, output = look(tmp_path, code, ())
+        assert status == 0 and secret in output, output
+
+
+@pytest.mark.parametrize("stands_in", [True, False])
+def test_pytest_through_uv_still_runs_behind_the_home_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stands_in: bool
+) -> None:
+    opened = (*cheap.read_run_places(), Path(sys.prefix).resolve())
+    where = tmp_path / "home/Projects/work/export"
+    body = (
+        "import subprocess\n\n\ndef test_ok(tmp_path):\n"
+        "    (tmp_path / 'a').write_text('x')\n"
+        "    subprocess.run(['git', 'status'], check=True, timeout=30)\n"
+    )
+    write(where, "test_ok.py", body)
+    run_git(where, "init", "-q")
+    if stands_in:
+        write(tmp_path, "home/.gitconfig", "[user]\nname = x\n")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    command = f"uv run --no-project --python {sys.executable} python -m pytest -q test_ok.py"
+    status, output = cheap.run_red(where, [], {}, command, [where / "absent"], opened)
+    assert status == 0 and "1 passed" in output, output
+
+
+def test_no_text_sent_holds_what_the_home_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = NousLane(tmp_path, monkeypatch)
+    lane.open()
+    home = tmp_path / "home"
+    write(home, HIDDEN, "private words\n")
+    monkeypatch.setenv("HOME", str(home))
+    peek = f"print(open({str(home / HIDDEN)!r}).read())\n"
+    assert lane.build(block(TOY, "def add(a, b):\n", peek + "def add(a, b):\n"), "nothing") == 1
+    assert "PermissionError" in lane.texts[1]
+    assert not any("private words" in text for text in lane.texts)
+
+
+def test_every_run_of_the_nous_route_has_the_home_fence_and_the_other_route_none(
+    lane: NousLane, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[Path, ...]] = []
+
+    def run(where, mains, settings, red, denied, opened=()) -> tuple[int, str]:
+        seen.append(opened)
+        return run_plain(where, mains, settings, red, denied)
+
+    monkeypatch.setattr(cheap, "run_red", run)
+    lane.open()
+    assert lane.build(RIGHT) == 0
+    assert seen == [cheap.read_run_places()] * 5
+    run_git(lane.tree, "reset", "-q", "--hard")
+    seen.clear()
+    assert lane.run(lambda root: write(root, TOY, FIXED)) == 0
+    assert seen == [()] * 3
+
+
+def test_the_home_is_closed_before_the_places_and_the_closed_names_after() -> None:
+    home, export = Path("/Users/x"), Path("/Users/x/work/export")
+    fence = cheap.build_home_fence(home, [export, Path("/opt/uv")])
+    profile = cheap.build_red_profile(export, [], [home / "kept"], ["*.closed"], fence)
+    order = [
+        '(deny file-read* file-link file-clone (subpath "/Users/x") (subpath "/Volumes"))',
+        '(allow file-read-metadata (literal "/Users/x/work") (literal "/Users/x")',
+        '(allow file-read* file-link file-clone (subpath "/Users/x/work/export")',
+        '(deny file-read* (subpath "/Users/x/kept") (regex',
+    ]
+    found = [profile.index(rule) for rule in order]
+    assert found == sorted(found)
+    assert profile.rindex("(allow file-write*") < profile.index('export/.git"))')
+
+
+@pytest.mark.situation("input-path")
+@pytest.mark.parametrize("place", ["", "..", "Finance", "Finance/python", "Projects"])
+def test_a_place_at_the_home_or_a_denied_folder_starts_nothing(
+    lane: NousLane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, place: str
+) -> None:
+    lane.open()
+    home = tmp_path / "home"
+    denied = [home / "Finance", home / "Projects/brain"]
+    monkeypatch.setattr(cheap, "read_denied_roots", lambda *rest: denied)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(home / place))
+    assert lane.build(RIGHT) == 2 and lane.texts == [] and lane.outcomes() == []
+    assert "may not be opened" in capsys.readouterr().err
+    assert not list(lane.tree.parent.glob("cheap-*"))
+
+
 def test_the_ollama_route_runs_as_before_beside_it(lane: NousLane) -> None:
     lane.open()
     assert lane.run(lambda root: write(root, TOY, FIXED)) == 0
