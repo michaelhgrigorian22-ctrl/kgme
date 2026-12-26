@@ -43,6 +43,7 @@ from kgme import (
     review_parse,
     review_text,
 )
+from kgme.checks import before_review
 from kgme.review_io import Places, read_places  # noqa: F401 - the CLI reaches them here
 
 ATTEMPTS = 3
@@ -246,6 +247,11 @@ def run_cycle(
         )
         print(prompt)
         return 0
+    checked = before_review.read_checked(patch_text, places.tree)
+    for line in checked.lines():
+        print(line)
+    if checked.refusals:
+        return before_review.REFUSED
     review_io.write_text(patch_path, patch_text)
     review_io.write_text(patch_path.with_suffix(".sha"), sha[:16] + "\n")
     review_io.write_text(patch_path.with_suffix(".dispositions"), dispositions)
