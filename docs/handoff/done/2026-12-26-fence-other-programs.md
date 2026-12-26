@@ -5,7 +5,9 @@ created: 2026-12-26T01:18:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-26T01:50:50-08:00
+report: docs/audit/2026-12-26-fence-other-programs.md
 depends_on: [HANDOFF-0168]
 ---
 
