@@ -5,7 +5,9 @@ created: 2026-12-25T22:15:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T23:42:47-08:00
+report: docs/audit/2026-12-25-checks-follow-up.md
 depends_on: [HANDOFF-0158]
 ---
 
