@@ -5,7 +5,9 @@ created: 2026-12-25T17:10:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T18:59:09-08:00
+report: docs/audit/2026-12-25-check-line-switch.md
 depends_on: [HANDOFF-0145]
 ---
 
