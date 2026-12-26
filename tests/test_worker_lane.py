@@ -7,7 +7,7 @@ import pytest
 from cheaptools import run_out, write_cheap_checkout
 from sessiontools import run_git
 
-from kgme import cheap, crew, ledger, session, worker_lane, workspace
+from kgme import cheap, crew, events, ledger, session, worker_lane, workspace
 
 pytestmark = pytest.mark.blocking
 
@@ -207,6 +207,52 @@ def test_a_session_that_never_started_is_no_try(lane: Lane) -> None:
 
     assert [lane.run(absent) for _ in range(3)] == [2, 2, 2]
     assert lane.run(fix) == 0
+
+
+@pytest.mark.situation("malformed-input")
+@pytest.mark.parametrize("code", [0, 1])
+@pytest.mark.parametrize(
+    ("usage", "status"),
+    [({"input_tokens": 0, "output_tokens": 0}, 402), (None, 401), ({}, 402), ("x", None)],
+)
+def test_a_session_that_used_no_token_is_no_try(
+    lane: Lane, capsys, code: int, usage: object, status: int | None
+) -> None:
+    lane.open()
+    reply = {"type": "result", "is_error": True, "api_error_status": status, "usage": usage}
+
+    def refused(argv, **_):
+        return subprocess.CompletedProcess(argv, code, json.dumps(reply), "")
+
+    assert [lane.run(run_claude=refused) for _ in range(3)] == [2, 2, 2]
+    assert "not started: no token was used" in capsys.readouterr().err
+    assert lane.run(fix) == 0
+
+
+def lane_events(summary: str) -> list[dict]:
+    job, start = "lane:HANDOFF-0167:rows", events.new_ulid()
+    shared = {"source": "kgme", "actor": worker_lane.ACTOR, "job": job}
+    return [
+        events.make_event(kind="intent", summary="lane", id=start, **shared),
+        events.make_event(
+            kind="outcome", summary=summary, ref=start, status="error", class_="blocking", **shared
+        ),
+    ]
+
+
+def test_the_red_run_of_2026_12_25_with_no_token_is_not_counted() -> None:
+    said = (
+        "lane HANDOFF-0167:rows try=1 model=deepseek-v4.1-flash:cloud seconds=3 tokens=0 red: "
+        "red in the export, exit 1"
+    )
+    for summary, tries in (
+        (said, 0),
+        (said.replace("tokens=0", "tokens=10"), 1),
+        (said.replace("tokens=0", "tokens=-"), 1),
+        ("tokens=0", 1),
+    ):
+        found = worker_lane.lane_runs(lane_events(summary), "lane:HANDOFF-0167:rows")
+        assert len(worker_lane.spent(found)) == tries, summary
 
 
 def test_a_patch_that_is_red_in_the_workspace_is_taken_back_out(
