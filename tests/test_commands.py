@@ -71,7 +71,8 @@ def add(extra: Path) -> Add:
 
 
 def read_help(capsys: pytest.CaptureFixture) -> str:
-    with pytest.raises(SystemExit) as stopped:
+    with pytest.MonkeyPatch.context() as wide, pytest.raises(SystemExit) as stopped:
+        wide.setenv("COLUMNS", "100000")
         cli.main(["--help"])
     assert stopped.value.code == 0
     return " ".join(capsys.readouterr().out.split())
@@ -114,6 +115,21 @@ def test_a_direct_command_without_an_epilog_still_shows_in_the_help(
     text = DIRECT.format(name="zz-quiet", code=0)
     add("zz_quiet", "\n".join(x for x in text.splitlines() if not x.startswith("EPILOG")))
     assert "kgme zz-quiet" in read_help(capsys)
+
+
+@pytest.mark.blocking
+def test_a_hyphenated_name_is_whole_in_the_help_whatever_comes_before_it(
+    add: Add, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    add("zz_before", DIRECT.format(name="zz-before", code=0))
+    add("zz_quiet", DIRECT.format(name="zz-quiet", code=0))
+    before = commands.read_module("zz_before")
+    for length in range(1, 79):
+        monkeypatch.setattr(before, "EPILOG", "x" * length)
+        shown = read_help(capsys)
+        assert f"{'x' * length}; kgme zz-quiet WORD says zz-quiet" in shown
+    assert os.environ["COLUMNS"] == "80"
 
 
 BROKEN = {
