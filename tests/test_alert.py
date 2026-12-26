@@ -172,6 +172,8 @@ REFUSED = {
     "dollar": "zebra costs $5",
     "euro": "zebra costs 5 €",
     "wide dollar": "zebra costs \uff045",
+    "rupee": "zebra costs \u20a85",
+    "rial": "zebra costs 5 \ufdfc",
     "percentage": "zebra is 5% done",
     "percent in words": "zebra is five percent done",
     "secret word": "password: zebrazebra",
@@ -220,32 +222,46 @@ def test_a_stray_argument_is_refused_without_being_repeated(
     assert world.sent() == 0
 
 
-def test_the_fourth_alert_waits_for_the_next_pacific_day(world: World) -> None:
-    world.now = datetime.fromisoformat("2026-12-26T06:00:00+00:00")
-    for number in range(3):
+def test_ten_different_problems_in_one_day_are_ten_sends(world: World) -> None:
+    for number in range(10):
         assert world.send(f"problem-{number}") == 0
-    world.now = datetime.fromisoformat("2026-12-26T07:59:00+00:00")
-    assert world.send("problem-3") == 2
-    assert world.sent() == 3
-    world.now = datetime.fromisoformat("2026-12-26T08:00:00+00:00")
-    assert world.send("problem-3") == 0
+    subjects = [message["Subject"] for _, _, message in world.mails]
+    assert subjects == [f"URGENT: problem-{number}" for number in range(10)]
+    assert world.telegrams == []
 
 
-def test_a_delivered_slug_is_refused_a_month_later(world: World) -> None:
+@pytest.mark.parametrize("later", [timedelta(hours=1), timedelta(days=31)], ids=["day", "month"])
+def test_a_delivered_slug_is_refused_the_same_day_and_a_month_later(
+    world: World, later: timedelta
+) -> None:
     assert world.send() == 0
-    world.now += timedelta(days=31)
+    world.now += later
     assert world.send() == 2
     assert world.sent() == 1
 
 
-def test_a_failed_slug_may_be_tried_again_and_each_try_counts(world: World) -> None:
+def test_a_failed_slug_may_be_tried_again_until_it_is_delivered(world: World) -> None:
     world.email_error, world.telegram = TimeoutError(), False
-    assert world.send() == 1
-    assert world.lines()[-1]["status"] == "error"
-    assert world.send() == 1
+    for _ in range(5):
+        assert world.send() == 1
+        assert world.lines()[-1]["status"] == "error"
     world.email_error = None
     assert world.send() == 0
-    assert world.send("another") == 2
+    assert world.send() == 2
+    assert len(world.mails) == 1
+
+
+def test_the_output_names_no_daily_count(world: World, capsys: pytest.CaptureFixture) -> None:
+    assert world.send(dry_run=True) == 0
+    assert world.send() == 0
+    assert world.send(dry_run=True) == 2
+    assert world.send() == 2
+    world.email_error, world.telegram = TimeoutError(), False
+    assert world.send("another") == 1
+    said = "".join(capsys.readouterr()).lower()
+    assert "dry run, nothing sent" in said and "sent by email" in said and "not sent" in said
+    for word in ("left", "today", "limit", " of "):
+        assert word not in said
 
 
 def test_a_try_with_no_recorded_result_is_not_repeated(world: World) -> None:
@@ -433,12 +449,11 @@ def test_a_dry_run_reads_no_secret_and_writes_nothing(
     before = sorted(world.base.rglob("*"))
     assert command("--dry-run") == 0
     said = capsys.readouterr().out
-    assert STUCK in said and CHAT in said and NOTICE in said and "3 of 3" in said
+    assert STUCK in said and CHAT in said and NOTICE in said
     assert sorted(world.base.rglob("*")) == before
     assert world.secret_reads == 0 and world.sent() == 0
     assert command() == 0
     assert command("--dry-run") == 2
-    assert "2 of 3" in capsys.readouterr().out
     assert world.sent() == 1
 
 
