@@ -127,8 +127,8 @@ def write_telegram(notice: alert.Alert, routes: Routes) -> str:
         return type(error).__name__
 
 
-def read_limits(dirs: ledger.Dirs, slug: str, now: datetime) -> alert.Limits:
-    return alert.limits(ledger.read(dirs, stream="ledger"), slug, now)
+def read_refusal(dirs: ledger.Dirs, slug: str) -> str:
+    return alert.refusal_of(ledger.read(dirs, stream="ledger"), slug)
 
 
 def make_line(kind: str, slug: str, summary: str, now: datetime, **more: str | None) -> dict:
@@ -144,21 +144,18 @@ def make_line(kind: str, slug: str, summary: str, now: datetime, **more: str | N
     )
 
 
-def write_intent(
-    base: Path, dirs: ledger.Dirs, slug: str, clock: Callable[[], datetime]
-) -> tuple[dict, int]:
+def write_intent(base: Path, dirs: ledger.Dirs, slug: str, clock: Callable[[], datetime]) -> dict:
     lock_path = clean_fs.read_git_dir(ledger.read_record_root(base)) / LOCK_NAME
     lock, _ = sync_git.write_lock(lock_path, LOCK_SECONDS)
     if lock is None:
         raise TimeoutError
     try:
-        now = clock()
-        limits = read_limits(dirs, slug, now)
-        if limits.refusal:
-            raise Refused(limits.refusal)
-        intent = make_line("intent", slug, f"alert {slug} to be sent", now)
+        refusal = read_refusal(dirs, slug)
+        if refusal:
+            raise Refused(refusal)
+        intent = make_line("intent", slug, f"alert {slug} to be sent", clock())
         ledger.append(intent, dirs)
-        return intent, limits.left - 1
+        return intent
     finally:
         os.close(lock)
 
@@ -181,11 +178,11 @@ def say_failed(why: str) -> int:
     return FAILED
 
 
-def run_dry(dirs: ledger.Dirs, notice: alert.Alert, now: datetime) -> int:
-    limits = read_limits(dirs, notice.slug, now)
+def run_dry(dirs: ledger.Dirs, notice: alert.Alert) -> int:
+    refusal = read_refusal(dirs, notice.slug)
     print(f"To: {alert.RECIPIENT}\nSubject: {alert.subject_of(notice)}\n\n{alert.body_of(notice)}")
-    print(f"Dry run, nothing sent. Alerts left today: {limits.left} of {alert.DAILY_LIMIT}.")
-    return say_refused(limits.refusal) if limits.refusal else 0
+    print("Dry run, nothing sent.")
+    return say_refused(refusal) if refusal else 0
 
 
 def run_send(
@@ -196,7 +193,7 @@ def run_send(
     clock: Callable[[], datetime],
 ) -> int:
     slug = notice.slug
-    intent, left = write_intent(base, dirs, slug, clock)
+    intent = write_intent(base, dirs, slug, clock)
     email = write_email(notice, routes)
     telegram = write_telegram(notice, routes) if email else ""
     delivered = not email or not telegram
@@ -211,8 +208,8 @@ def run_send(
     except (OSError, ValueError, RuntimeError) as error:
         return say_failed(f"{said}; the result was not recorded ({type(error).__name__})")
     if not delivered:
-        return say_failed(f"{said}; tries left today: {left}")
-    print(f"kgme alert: {said}; alerts left today: {left}")
+        return say_failed(said)
+    print(f"kgme alert: {said}")
     return 0
 
 
@@ -230,7 +227,7 @@ def run_alert(
     try:
         dirs = ledger.read_base_dirs(settings, base)
         if dry_run:
-            return run_dry(dirs, notice, clock())
+            return run_dry(dirs, notice)
         return run_send(base, dirs, notice, routes, clock)
     except Refused as refusal:
         return say_refused(str(refusal))
