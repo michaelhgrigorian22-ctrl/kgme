@@ -13,12 +13,14 @@ RULE_LINE = re.compile(r"- `(?P<key>[^`]+)` (?P<text>\S.*) \((?P<source>[^()]+)\
 REPLACED_LINE = re.compile(r"- `(?P<key>[^`]+)` `(?P<pattern>[^`]+)`")
 HEADING = re.compile(r"## (?P<name>\S.*)")
 MODIFIED = re.compile(r"^modified: .*$", re.MULTILINE)
-HELD_TOPICS = ("his", "data", "money")
+HELD_TOPICS = ("his", "data", "money", "land", "review")
 HELD_WORDS = re.compile(
     r"\b(providers?|nous|anthropic|openai|ollama|groq|openrouter|claude login|routes?|hosts?"
     r"|cloud|data class(es)?|tiers?|tier-?[0-3]|budgets?|dollars?|usd|spend\w*|spent|paid|pay\w*"
     r"|michou|he|his|him|approv\w*|send\w*|sent|e?mails?|buy\w*|purchas\w*|delet\w*|log-?ins?"
-    r"|log in|mfa|passwords?|secrets?)\b|\$|memory/|logs/",
+    r"|log in|mfa|passwords?|secrets?|(un|re)?publish\w*|(re)?publications?"
+    r"|(re)?submi(t\w*|ssions?)|(counter|co-?)?sign(s|ed|ers?|ings?|atures?|ator(y|ies)|-?offs?)?"
+    r")\b|\$|memory/|logs/",
     re.IGNORECASE,
 )
 
