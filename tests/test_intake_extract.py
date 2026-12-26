@@ -20,6 +20,7 @@ from test_intake import (
 )
 
 from kgme import intake, intake_extract, intake_io, picker, picker_io
+from kgme.commands import intake as command
 
 __all__ = ["base"]
 PLANTED = (
@@ -61,7 +62,6 @@ def test_a_message_over_the_threshold_reaches_no_model_and_is_held(base: Path) -
 @pytest.mark.parametrize(
     "saved",
     [
-        None,
         "",
         "[1]",
         "{}",
@@ -73,9 +73,8 @@ def test_a_message_over_the_threshold_reaches_no_model_and_is_held(base: Path) -
         '{"weights": {"0": 9.0}}',
     ],
 )
-def test_a_missing_or_untrained_model_holds_every_message(base: Path, saved: str | None) -> None:
-    path = intake_io.read_folder(base, RULED) / "model.json"
-    path.unlink() if saved is None else path.write_text(saved)
+def test_a_damaged_or_untrained_model_holds_every_message(base: Path, saved: str) -> None:
+    (intake_io.read_folder(base, RULED) / "model.json").write_text(saved)
     reader = Reader([an_item()])
     assert read(base, Box(mail()), reader) == 0
     assert reader.prompts == []
@@ -83,15 +82,18 @@ def test_a_missing_or_untrained_model_holds_every_message(base: Path, saved: str
 
 
 @pytest.mark.blocking
-def test_a_message_held_for_want_of_a_model_is_read_once_there_is_one(base: Path) -> None:
-    (intake_io.read_folder(base, RULED) / "model.json").unlink()
+def test_with_the_damaged_model_gone_the_planted_examples_train_one(base: Path) -> None:
+    saved = intake_io.read_folder(base, RULED) / "model.json"
+    saved.write_text("{}")
     reader = Reader([an_item()])
-    assert read(base, Box(mail()), reader) == 0
-    assert reader.prompts == []
-    assert intake_io.run_train(base, RULED) == 0
-    assert read(base, Box(mail()), reader) == 0
+    box = Box(mail(ident="1"), mail(PLANTED, ident="2"))
+    assert read(base, box, reader) == 0
+    assert reader.prompts == [] and len(state_of(base)["held"]) == 2
+    saved.unlink()
+    assert read(base, box, reader) == 0
     state = state_of(base)
-    assert state["held"] == [] and len(state["items"]) == 1
+    assert len(reader.prompts) == 1 and len(state["items"]) == 1
+    assert [r["reason"].endswith(intake_extract.SCORED) for r in state["held"]] == [True]
 
 
 @pytest.mark.blocking
@@ -138,10 +140,10 @@ def test_the_extractor_is_started_with_no_tool_and_the_mail_on_stdin(
         return Done()
 
     monkeypatch.setattr(picker_io.subprocess, "run", fake_run)
-    assert intake_io.run_read(base, RULED, Box(mail()), THURSDAY) == 0
+    assert command.run_read(base, RULED, Box(mail()), THURSDAY, None) == 0
     argv = seen["argv"]
     assert argv[:2] == ["claude", "-p"] and argv[argv.index("--tools") + 1] == ""
-    assert argv == picker.call_argv(RULED["models"]["builder"], intake_extract.SYSTEM)
+    assert argv == picker.call_argv(command.MODEL, intake_extract.SYSTEM)
     assert BODY in seen["input"] and not any(BODY in part for part in argv)
     assert len(state_of(base)["items"]) == 1
 
