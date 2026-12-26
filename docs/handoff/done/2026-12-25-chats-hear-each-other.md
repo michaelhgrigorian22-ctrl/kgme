@@ -5,7 +5,9 @@ created: 2026-12-25T14:27:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-25T15:17:05-08:00
+report: docs/audit/2026-12-25-chats-hear-each-other.md
 depends_on: [HANDOFF-0144]
 ---
 
