@@ -34,7 +34,7 @@ His words for them, 2026-12-25: "don't worry about the 3 times a day limit do it
 ## Tests, red first
 - Outputs with `docs/rules.md`: that path is not denied, and `docs/charter.md`, `docs/STATUS.md` and `CLAUDE.md` still are.
 - Outputs without a human path: the settings do not change.
-- `memory/notes/x.md` in Outputs stays denied, in any spelling.
+- A note under `memory/notes/` in Outputs stays denied, in any spelling.
 - `land.green` and a rule that says "publish" need a quote.
 - `work ?on` is refused as a pattern. A broken page is not carried.
 
