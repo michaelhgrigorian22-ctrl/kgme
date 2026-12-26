@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from kgme import crew_io, ledger, workspace
+from kgme import crew_io, ledger, review_io, workspace
 from tests.test_crew_run import (
     GIT,
     HANDOFF,
@@ -29,6 +29,7 @@ from tests.test_crew_run import (
 )
 
 MOVED = "logs/ledger/2026-11.jsonl"
+SHELL = "import subprocess\n\nsubprocess.run('ls', shell=True, timeout=9)\n"
 
 
 def run_toy_crew(tmp_path: Path, monkeypatch, capsys, tag: str, move_trunk: bool):
@@ -87,6 +88,40 @@ def test_a_trunk_commit_during_the_run_is_not_in_the_integration_diff(
     assert "kgme/toy_a.py" in patch and "kgme/toy_b.py" in patch
     assert MOVED not in patch, "a trunk commit is not shown as reverted"
     assert MOVED not in screen and "kgme/toy_a.py" in screen, screen
+
+
+@pytest.mark.blocking
+def test_an_integration_diff_the_checks_refuse_leaves_its_note(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("PATH", bin_with_fake_codex(tmp_path))
+    h = unit_id("O")
+    main, settings, places = fixture_main(tmp_path, h)
+    dirs = dataclasses.replace(places.dirs, ledger=tmp_path / "ledger", trace=tmp_path / "trace")
+    places = dataclasses.replace(places, dirs=dirs)
+    build = stub_task({"c": "halted"})
+
+    def run_task(main_, settings_, places_, task, ws, *rest):
+        result = build(main_, settings_, places_, task, ws, *rest)
+        for path in task.outputs if task.name == "b" else ():
+            (ws / path).write_text(SHELL)
+            again = [*GIT, "commit", "-q", "-am", "crew: b, again"]
+            subprocess.run(again, cwd=ws, check=True, timeout=60)
+        return result
+
+    monkeypatch.setattr(
+        crew_io, "run_integration_review", lambda *a: pytest.fail("a reviewer started")
+    )
+    code = crew_io.run_crew(
+        h, main, settings, places, [], None, planner=lambda r, c: PLAN_GOOD.replace(HANDOFF, h),
+        run_task=run_task, merge_gate=stub_gate(),
+    )  # fmt: skip
+    screen = capsys.readouterr().out
+    assert code == 1 and "kgme/toy_b.py:3: unsafe-call: " in screen, screen
+    kept = review_io.read_handoff_events(f"{h}:integration", places.dirs)
+    (note,) = [e for e in kept if e["key"].startswith("gate:")]
+    assert "red failing=2 scope=checks" in note["summary"] and note["class"] == "blocking"
+    assert [e["kind"] for e in kept] == ["note"]
 
 
 @pytest.mark.blocking

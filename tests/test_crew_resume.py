@@ -57,7 +57,7 @@ def stub_builder(built, stop=()):
         if task.name in stop:
             interrupt()
         for path in task.outputs:
-            (ws / path).write_text(f"# {task.name} {run}\n")
+            (ws / path).write_text(f'BUILT = "{task.name} {run}"\n')
         subprocess.run([*GIT, "add", "--", *task.outputs], cwd=ws, check=True)
         write_pass(places, task, review_io.read_staged_patch(ws))
         subprocess.run(

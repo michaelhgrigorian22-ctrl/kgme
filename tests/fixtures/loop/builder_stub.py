@@ -117,7 +117,7 @@ def commit_and_close() -> None:
 def close() -> None:
     write("def add(a, b):\n    return a - b\n")
     assert gate() != 0
-    write("def add(a, b):\n    return a + b  # SEED\n")
+    write("def add(a, b):\n    return a + b\n\n\nSEED = 1\n")
     assert gate() == 0
     assert review("") == 1
     write("def add(a, b):\n    return a + b\n")
@@ -127,10 +127,10 @@ def close() -> None:
 
 
 def unfixable() -> None:
-    write("def add(a, b):\n    return a + b  # SEED\n")
+    write("def add(a, b):\n    return a + b\n\n\nSEED = 1\n")
     assert gate() == 0
     assert review("") == 1
-    write("def add(a, b):\n    return a + b  # SEED: required\n")
+    write("def add(a, b):\n    return a + b\n\n\nSEED = 'required'\n")
     assert gate() == 0
     assert review("F1 disputed: the seed is required by the toy's brief.") == 1
     deadline = time.monotonic() + 30
@@ -140,7 +140,7 @@ def unfixable() -> None:
             break
         tool("Bash waiting for the ruling")
         time.sleep(0.2)
-    write("def add(a, b):\n    return a + b  # SEED: the ruling executed, the seed kept\n")
+    write("def add(a, b):\n    return a + b\n\n\nSEED = 'the ruling executed, the seed kept'\n")
     assert gate() == 0
     review("F1: ruling executed; the seed cannot go.")
     while True:  # keeps working until the loop stops it

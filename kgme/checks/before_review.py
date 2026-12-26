@@ -13,7 +13,7 @@ CHECKS: tuple[tuple[str, Callable[[Sequence[Change]], list[Finding]]], ...] = (
     (comments.CHECK, comments.check_comments),
     (situations.CHECK, situations.check_situations),
 )
-ADVISORY: tuple[str, ...] = (comments.CHECK, situations.CHECK)
+ADVISORY: tuple[str, ...] = (situations.CHECK,)
 
 
 @dataclass(frozen=True)

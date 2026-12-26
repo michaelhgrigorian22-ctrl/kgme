@@ -37,16 +37,16 @@ def build(argv: list[str]) -> int:
     # can be driven to the arbiters; it goes once a settled ruling is in the prompt
     fixing = "Findings of the previous" in prompt
     keep = "KEEP SEED" in prompt and "settled rulings" not in prompt
-    seed = "  # SEED" if "SEED" in prompt and (not fixing or keep) else ""
+    seed = "\n\nSEED = 1\n" if "SEED" in prompt and (not fixing or keep) else ""
     counter = where / "logs" / "scratch" / "builds.txt"
     counter.parent.mkdir(parents=True, exist_ok=True)
     builds = int(counter.read_text() or "0") + 1 if counter.is_file() else 1
     counter.write_text(str(builds))
     if keep:  # a different diff each cycle, the seed kept: a persistent blocker, not a repeat
-        seed += f"  # build {builds}"
+        seed += f"BUILD = {builds}\n"
     (where / "logs" / "scratch").mkdir(parents=True, exist_ok=True)
     (where / "logs" / "scratch" / "last-prompt.txt").write_text(prompt)
-    target.write_text(f"def add(a, b):\n    return a + b{seed}\n")
+    target.write_text(f"def add(a, b):\n    return a + b\n{seed}")
     (where / "logs" / "scratch" / "dispositions.md").write_text(
         "F1: disputed, the seed is required.\n" if keep else "F1: fixed, the seed is gone.\n"
     )

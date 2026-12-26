@@ -166,7 +166,7 @@ def stub_task(outcomes: dict[str, str]):
                 "cycles": 1,
             }
         for path in task.outputs:
-            (ws / path).write_text(f"# {task.name}\n")
+            (ws / path).write_text(f'NAME = "{task.name}"\n')
         subprocess.run([*GIT, "add", "--", *task.outputs], cwd=ws, check=True)
         subprocess.run(
             [
@@ -277,10 +277,15 @@ def test_the_toy_crew_plans_builds_quarantines_integrates_and_awaits_approval(
     assert approve.run_approve(main, settings, "code", head[:12]) == 0
     landed = subprocess.run(["git", "rev-parse", "main"], cwd=main, capture_output=True, text=True)
     assert landed.stdout.strip() == head
+    other = events.make_event(
+        source="human", actor="michou", kind="approval", job="approve",
+        key=f"approve:code:{'0' * 40}", summary=f"another run's, beside {h}",
+    )  # fmt: skip
+    ledger.append(other, places.dirs)
     approvals = [
         e for e in ledger.read(places.dirs) if e["kind"] == "approval" and e["job"] == "approve"
     ]
-    assert approvals and approvals[-1]["key"] == f"approve:code:{head}"
+    assert [e["key"] for e in approvals].count(f"approve:code:{head}") == 1
 
 
 @pytest.mark.blocking
