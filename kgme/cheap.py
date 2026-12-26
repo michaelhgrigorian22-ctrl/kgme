@@ -41,6 +41,7 @@ RED_TIMEOUT = 900
 GIT_TIMEOUT = 300
 SHELL_SYNTAX = ";&|<>`$\n"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|API_?KEY|PRIVATE_?KEY", re.IGNORECASE)
 IDENTITY = ("-c", "user.name=kgme", "-c", "user.email=kgme@localhost")
 
 
@@ -180,6 +181,8 @@ def build_red_profile(export: Path, mains: list[Path], denied: list[Path], names
         "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n"
         f"(allow file-write* {allowed})\n(deny file-write* {checkouts})\n"
         f"(allow file-write* (subpath {quote_sbpl(export)}))\n"
+        f"(deny file-write* (literal {quote_sbpl(export)}))\n"
+        f"(deny file-write* (subpath {quote_sbpl(export / '.git')}))\n"
         f"(deny file-read* {' '.join(refused)})\n"
     )
 
@@ -193,10 +196,11 @@ def run_red(
 
     profile = build_red_profile(where.resolve(), mains, denied, read_denied_names(settings))
     argv = [SANDBOX_EXEC, "-p", profile, *read_red_argv(red)]
+    env = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k)}
     try:
         ran = subprocess.run(
             argv, cwd=where, capture_output=True, text=True, timeout=RED_TIMEOUT,
-            env=os.environ | session.uv_env(where),
+            env=env | session.uv_env(where),
         )  # fmt: skip
         return ran.returncode, ran.stdout + ran.stderr
     except subprocess.TimeoutExpired:
