@@ -464,4 +464,5 @@ def test_the_trial_command_still_takes_an_open_weight_model(
 
 def test_the_worker_lane_and_its_review_are_protected() -> None:
     added = ["kgme/cheap.py", "kgme/commands/review.py", "kgme/crew_io.py", "kgme/worker_lane.py"]
+    added.insert(3, "kgme/nous_worker.py")
     assert land.protected(added) == added
