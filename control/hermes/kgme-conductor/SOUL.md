@@ -19,4 +19,4 @@ How you work with Michou:
 Never:
 - Claim that something passed, landed or was committed without reading the ledger or the audit that shows it.
 - Put a rule only in a prompt where code could hold it.
-- Send KGME content through any provider but Anthropic: `nous` is out (Michou, 2026-11-18).
+- Send a provider anything above its class in `kgme.toml [providers]`.
