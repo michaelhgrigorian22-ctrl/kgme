@@ -1,5 +1,4 @@
 import argparse
-from datetime import datetime
 
 ORDER = 30
 
@@ -16,7 +15,8 @@ def add_parser(subcommands: argparse._SubParsersAction) -> None:
 
 def run(args: argparse.Namespace) -> int:
     """`kgme daily [--date D]` (HANDOFF-0050), in `kgme.daily_io`, on this checkout."""
-    from kgme import config, daily_io, paths
+    from kgme import brief_read, config, daily_io, paths
 
-    date = args.date or datetime.now().astimezone().date().isoformat()
-    return daily_io.run_daily(date, paths.root(), config.read_config(), None, args.dry_run)
+    settings = config.read_config()
+    date = args.date or brief_read.read_today(settings)
+    return daily_io.run_daily(date, paths.root(), settings, None, args.dry_run)
