@@ -145,15 +145,22 @@ def read_held(places: brief_read.Places, date: str, unread: list[str]) -> list[t
 def read_day(places: brief_read.Places, date: str, settings: dict) -> daily.Day:
     """Every fact the draft is built from."""
     zone = brief_read.read_zone(settings)
-    day_events = [e for e in ledger.read(places.dirs, stream="ledger") if e["ts"][:10] == date]
+    recorded = ledger.read(places.dirs, stream="ledger")
+    day_events = [e for e in recorded if brief_read.day_in(e["ts"], zone) == date]
     unread: list[str] = []
     commits, git_note = read_commits(places, date, zone, settings)
     handoffs = read_docs(places, HANDOFF_DIRS, unread)
+    done = [
+        doc
+        for doc in handoffs
+        if doc.data.get("status") == "done"
+        and brief_read.day_in(doc.data.get("completed"), zone) == date
+    ]
     reports = [
         doc
         for doc in read_docs(places, (AUDIT_DIR,), unread)
         if doc.data.get("type") == "report"
-        and str(doc.data.get("created") or "")[:10] == date
+        and brief_read.day_in(doc.data.get("created"), zone) == date
         and not REVIEW_AUDIT.match(Path(doc.rel).name)
     ]
     input_paths, unlisted = brief_read.read_input_paths(places.base, date)
@@ -172,6 +179,7 @@ def read_day(places: brief_read.Places, date: str, settings: dict) -> daily.Day:
         friction=tuple(line for line in lines if line.startswith(f"- {date}")),
         held=tuple(read_held(places, date, unread)),
         unread=tuple(unread),
+        done=tuple(done),
     )
 
 
