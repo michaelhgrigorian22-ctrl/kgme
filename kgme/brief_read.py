@@ -16,7 +16,7 @@ reconciled `ok`, counts as an earlier brief or carries an identity (F4).
 import hashlib
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -71,6 +71,22 @@ def read_places(settings: dict, base: Path) -> Places:
 def read_zone(settings: dict) -> ZoneInfo:
     """The zone `due` instants are read in: `kgme.toml` `[brief] timezone` (F9)."""
     return ZoneInfo(settings["brief"]["timezone"])
+
+
+def day_in(value: object, zone: tzinfo) -> str | None:
+    if isinstance(value, str) and brief.valid_date(value):
+        return value
+    instant = brief.due_instant(value)
+    if instant is None:
+        return None
+    try:
+        return instant.astimezone(zone).date().isoformat()
+    except OverflowError:
+        return None
+
+
+def read_today(settings: dict) -> str:
+    return datetime.now(read_zone(settings)).date().isoformat()
 
 
 def read_clock() -> str:
