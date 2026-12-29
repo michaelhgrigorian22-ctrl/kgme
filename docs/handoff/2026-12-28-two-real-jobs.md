@@ -2,10 +2,10 @@
 id: HANDOFF-0176
 type: handoff
 created: 2026-12-28T21:45:00-08:00
-from: claude-code
+from: michou
 to: claude-code
 tier: 2
-status: proposed
+status: open
 depends_on: []
 ---
 
