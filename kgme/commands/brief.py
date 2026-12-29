@@ -1,5 +1,4 @@
 import argparse
-from datetime import datetime
 
 ORDER = 10
 
@@ -17,7 +16,8 @@ def add_parser(subcommands: argparse._SubParsersAction) -> None:
 def run(args: argparse.Namespace) -> int:
     """`kgme brief [--date D] [--dry-run]` (HANDOFF-0034), in `kgme.brief_io`, on this
     repository's root; it takes no path, as `kgme clean` takes none (HANDOFF-0033 F9)."""
-    from kgme import brief_io, config, paths
+    from kgme import brief_io, brief_read, config, paths
 
-    date = args.date or datetime.now().astimezone().date().isoformat()
-    return brief_io.run_brief(date, args.dry_run, paths.root(), config.read_config())
+    settings = config.read_config()
+    date = args.date or brief_read.read_today(settings)
+    return brief_io.run_brief(date, args.dry_run, paths.root(), settings)
