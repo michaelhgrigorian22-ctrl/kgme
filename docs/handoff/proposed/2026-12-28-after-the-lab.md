@@ -42,7 +42,9 @@ Items 1 and 2 share no file, so build them side by side. Both touch protected fi
 - **Waiting on him, not urgent:** the board hook (HANDOFF-0152) and Instinct's mail set-up (HANDOFF-0146). Each report has the steps.
 
 ## His additions
-None yet. He has more in mind: ask, and put his words here.
+Given 2026-12-28 with his go to start (vault note 01MAZVYMMMKNAEFZARNWSSQ5N1):
+- A couple of tests with cheap models writing the code, beside the earlier rounds.
+- A long brainstorm, when he is home: what a non-engineer builds in from day one so every new project leans deterministic. The lab and Desk begin it.
 
 ## Where things are
 - **The lab:** workspace handoff-0151-lab at cdaed43. It never lands. The reviewer's page is in its 2-role folder.
