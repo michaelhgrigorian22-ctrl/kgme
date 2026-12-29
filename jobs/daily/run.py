@@ -10,9 +10,8 @@ Side effects: those of `run_daily`: at most one new daily note, and ledger event
 
 import argparse
 import sys
-from datetime import datetime
 
-from kgme import config, daily_io, paths
+from kgme import brief_read, config, daily_io, paths
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,8 +19,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--date", help="the day to draft, YYYY-MM-DD; default today")
     parser.add_argument("--dry-run", action="store_true", help="print the draft; write nothing")
     args = parser.parse_args(argv)
-    date = args.date or datetime.now().astimezone().date().isoformat()
-    return daily_io.run_daily(date, paths.root(), config.read_config(), None, args.dry_run)
+    settings = config.read_config()
+    date = args.date or brief_read.read_today(settings)
+    return daily_io.run_daily(date, paths.root(), settings, None, args.dry_run)
 
 
 if __name__ == "__main__":
