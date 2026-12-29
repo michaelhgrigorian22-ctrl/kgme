@@ -60,6 +60,7 @@ class Day:
     friction: tuple[str, ...]
     held: tuple[tuple[str, str], ...]
     unread: tuple[str, ...]
+    done: tuple[Doc, ...] = ()
 
 
 def heading_day(date: str) -> str:
@@ -119,11 +120,9 @@ def _today(day: Day, cited: list[str]) -> list[str]:
         lines.extend(_moves(commit.moved))
     if synced:
         lines.append(f"- {synced} ledger commit(s) by kgme sync")
-    for doc in day.handoffs:
-        completed = str(doc.data.get("completed") or "")
-        if doc.data.get("status") == "done" and completed[:10] == day.date:
-            lines.append(f"- {doc.id} done: {doc.title} ({doc.rel})")
-            cited.append(doc.id)
+    for doc in day.done:
+        lines.append(f"- {doc.id} done: {doc.title} ({doc.rel})")
+        cited.append(doc.id)
     for event in day.events:
         if not counted(event) or event["kind"] not in ("outcome", "note"):
             continue
