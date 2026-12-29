@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 from session_cells import CELLS, HOME_PROBE, PINNED, SHELL, WRITE, Attempt, ran_unrefused
+from sessionnotes import read_session_note
 
 from kgme import (
     canary,
@@ -236,7 +237,7 @@ def test_each_level_refuses_what_adr_022_says(
             passed = argv[argv.index("--settings") + 1]
             assert passed == str(copy) and session.sha256_text(copy.read_text()) == digest
             # the saved note, read back, names this invocation and these bytes (cycle 3 F6)
-            note = [e for e in ledger.read(test_dirs) if e["job"] == "session"][-1]
+            note = read_session_note(test_dirs, copy.parent.name)
             saved = json.loads(ledger.read_payload(ROOT, note)[0])
             assert saved["argv"] == argv and saved["settings_sha256"] == digest
             observed, run = canary_run.run_cell(
