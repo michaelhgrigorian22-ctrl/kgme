@@ -12,9 +12,8 @@ payload under scratch. A dry run prints the brief and appends one `note`.
 
 import argparse
 import sys
-from datetime import datetime
 
-from kgme import brief_io, config, paths
+from kgme import brief_io, brief_read, config, paths
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -22,8 +21,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--date", help="the day to brief, YYYY-MM-DD; default today")
     parser.add_argument("--dry-run", action="store_true", help="print the brief; write nothing")
     args = parser.parse_args(argv)
-    date = args.date or datetime.now().astimezone().date().isoformat()
-    return brief_io.run_brief(date, args.dry_run, paths.root(), config.read_config())
+    settings = config.read_config()
+    date = args.date or brief_read.read_today(settings)
+    return brief_io.run_brief(date, args.dry_run, paths.root(), settings)
 
 
 if __name__ == "__main__":
