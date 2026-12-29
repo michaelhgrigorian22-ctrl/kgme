@@ -5,7 +5,9 @@ created: 2026-12-28T21:45:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-28T22:54:43-07:00
+report: docs/audit/2026-12-28-two-real-jobs.md
 depends_on: []
 ---
 
