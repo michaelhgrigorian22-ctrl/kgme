@@ -1,6 +1,6 @@
 # KGME — Kuang Grade Mark Eleven
 
-Michou's local-first, multi-model personal agent system. Everything that matters is plain text in this repository. The constitution for every agent is `CLAUDE.md`.
+Michou's local-first, multi-model personal agent system. Everything that matters is plain text in this repository. The constitution for every agent is `AGENTS.md`.
 
 ## What is where
 
@@ -10,7 +10,7 @@ Michou's local-first, multi-model personal agent system. Everything that matters
 
 **Commands** — the rules agents run under
 - `control/` — the guard and ledger hooks, the git hook, the policy profiles, the reviewer prompts, the schema entry point
-- `CLAUDE.md` (and `AGENTS.md`, the same file for Codex) — how agents work here
+- `AGENTS.md` (and `CLAUDE.md`, a link to it for Claude Code) — how agents work here
 - `kgme.toml` — all configuration
 
 **Engine** — the code

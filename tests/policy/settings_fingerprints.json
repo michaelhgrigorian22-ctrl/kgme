@@ -39,6 +39,7 @@
   "deny Bash(sudo *)": "4f49ec7a8d5fd5995e791eea26514a01f4846699032014419fa4eb14cca39cbb",
   "deny Bash(wget * | sh)": "7bb6676e78809f12fc26f23f7f2837c33be21488f88af9d18c3527c4d865f705",
   "deny Edit(/.claude/**)": "85e20db4fd296953c064cfb08f66465d92d07ec9d6297c9f409c83a984ee8181",
+  "deny Edit(/AGENTS.md)": "e345476e81244f4b1595dcf1ea8d58ec9f6415ca34bfb0151b327ed437212949",
   "deny Edit(/CLAUDE.md)": "681520d5b672b463b2d8da6333b2574fd4a47691b98c7282974afc69ebdb7d55",
   "deny Edit(/control/**)": "1a0b8ddd6266974877cae0474eec89ed06df5c97b0ceda284d945155341d044b",
   "deny Edit(/docs/*.md)": "83c0b74cd9b8268dfcdaf02e892eb43aa50097822c26855cdbbe907c03d9aebc",

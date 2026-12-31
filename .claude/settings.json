@@ -50,6 +50,7 @@
       "Read(~/.claude/.credentials.json)",
       "Read(~/.codex/auth.json)",
       "Read(memory/private/**)",
+      "Edit(/AGENTS.md)",
       "Edit(/CLAUDE.md)",
       "Edit(/docs/*.md)",
       "Edit(/docs/adr/**)",
