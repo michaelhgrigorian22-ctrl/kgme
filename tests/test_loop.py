@@ -506,7 +506,8 @@ def test_f1_the_session_gets_its_execution_request_and_the_argv_is_kgmes(tmp_pat
 @pytest.mark.blocking
 def test_f3_a_run_closes_only_on_a_final_pass_with_a_commit() -> None:
     def ev(kind, key, summary, status=None):
-        return {"kind": kind, "key": key, "summary": summary, "status": status}
+        return {"id": events.new_ulid(), "job": "review:H", "kind": kind, "key": key,
+                "summary": summary, "status": status}  # fmt: skip
 
     passed = ev("outcome", "review:H:a", "review:H cycle 2 PASS sha=a", "ok")
     green = ev("note", "gate:H:2", "review:H gate green failing=0")

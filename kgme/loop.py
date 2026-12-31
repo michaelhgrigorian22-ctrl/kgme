@@ -34,6 +34,7 @@ Side effects: ledger events; the builder's stream under `<scratch>/loop/<run>/`;
 child processes (the builder's group, `caffeinate`) and their kill; the quarantine move.
 """
 
+import itertools
 import json
 import os
 import re
@@ -41,12 +42,12 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from kgme import conductor, events, ledger, review, review_io
+from kgme import conductor, events, land, ledger, review, review_io
 
 POLL_SECONDS = 5.0
 GRACE_SECONDS = 10.0
@@ -74,6 +75,7 @@ AT_TIME = re.compile(
 )
 IN_SPAN = re.compile(r"try again in (?:(?P<h>\d+) hours?)?,? ?(?:(?P<m>\d+) min)?", re.I)
 LANDABLE = ("closed", "ready")
+NO_FINAL_PASS = "the session ended without a final PASS on a green gate"
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 
@@ -205,7 +207,55 @@ def settle(rulings: list[dict]) -> dict | None:
     }
 
 
-def close_status(after: list[dict], commit: str | None, done: bool) -> str:
+def diff_of(event: dict) -> str:
+    found = review.SHA_TOKEN.search(event.get("summary") or "")
+    return found["sha"][: land.SHA_CHARS] if found else ""
+
+
+def last_pass(after: list[dict]) -> int:
+    return max((at for at, event in enumerate(after) if land.is_pass(event)), default=-1)
+
+
+def pair_gap(seen: list[dict], sha: str) -> str:
+    announced = [
+        e for e in seen if e["kind"] == "intent" and review.pair_of(e) and diff_of(e) == sha
+    ]
+    passed = review.reviewers_of(seen, sha)
+    whole = any(not review.same_model(a, b) for a, b in itertools.combinations(passed, 2))
+    if not announced or whole:
+        return ""
+    newest = review.pair_of(announced[-1])
+    named = [
+        found["model"]
+        for e in announced
+        if review.pair_of(e) == newest and (found := review.REVIEWER_TOKEN.search(e["summary"]))
+    ]
+    lost = " or ".join(name for name in named if name not in passed)
+    return f"no verdict of {lost or land.UNKNOWN} on {sha} counts, and a pair needs both"
+
+
+def pass_hold(after: list[dict], before: Sequence[dict] = ()) -> str:
+    sha = diff_of(after[last_pass(after)]) if last_pass(after) >= 0 else ""
+    if not sha:
+        return ""
+    seen = [*before, *after]
+    return land.block_on((sha,), land.standing_blocks(seen)) or pair_gap(seen, sha)
+
+
+def ended_reason(after: list[dict], before: Sequence[dict] = ()) -> str:
+    at = last_pass(after)
+    sha = diff_of(after[at]) if at >= 0 else ""
+    left = any(
+        diff_of(e) not in ("", sha)
+        or ((e.get("key") or "").startswith("gate:") and " gate red " in f"{e['summary']} ")
+        for e in after[at + 1 :]
+    )
+    return NO_FINAL_PASS if left else pass_hold(after, before) or NO_FINAL_PASS
+
+
+def close_status(
+    after: list[dict], commit: str | None, done: bool, before: Sequence[dict] = ()
+) -> str:
     """Pure: how a run ended, from its review events after the loop's intent (review cycles 1
     and 2, F3). The newest review cycle must be a PASS whose newest gate before it was green,
     with no red gate or failed review after it; then "closed" when a commit names the handoff
@@ -223,7 +273,7 @@ def close_status(after: list[dict], commit: str | None, done: bool) -> str:
             passed = " PASS " in f" {event['summary']} " and gate == "green"
         elif event["kind"] == "outcome":
             passed = False
-    if not passed:
+    if not passed or pass_hold(after, before):
         return "ended"
     return "closed" if commit and done else "ready"
 
@@ -640,7 +690,7 @@ def _run_one(
             break
         limit_text = "\n".join(stream["plain"])
         after = [e for e in review_io.read_handoff_events(run.handoff, dirs) if e["id"] > intent_id]
-        if LIMIT.search(limit_text) and close_status(after, "-", True) == "ended":
+        if LIMIT.search(limit_text) and close_status(after, "-", True, history) == "ended":
             lifted = reset_time(limit_text, now()) or now() + retry
             run.pauses.append(lifted.isoformat(timespec="seconds"))
             ledger.append(
@@ -679,11 +729,11 @@ def _run_one(
         finished = review_io.read_handoff_path(places.handoff_dir, run.handoff)
         done = finished is not None and finished.parent == places.handoff_dir / "done"
         done = done or bool(task)  # a task closes on its branch; the crew closes the handoff
-        run.status = close_status(after, run.commit, done)
+        run.status = close_status(after, run.commit, done, history)
         if run.status == "ready":
             run.reason = "PASS on a green gate, nothing committed: ready, diffs pending"
         elif run.status == "ended":
-            run.reason = "the session ended without a final PASS on a green gate"
+            run.reason = ended_reason(after, history)
     status, cls = ("ok", None) if run.status in ("closed", "ready") else ("error", "blocking")
     if run.status == "stalled":
         status = "error"
