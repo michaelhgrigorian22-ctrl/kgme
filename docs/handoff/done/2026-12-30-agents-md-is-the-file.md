@@ -5,7 +5,9 @@ created: 2026-12-30T20:15:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-30T21:50:40-07:00
+report: docs/audit/2026-12-30-agents-md-is-the-file.md
 depends_on: []
 ---
 
