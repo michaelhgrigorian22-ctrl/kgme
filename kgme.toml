@@ -207,3 +207,23 @@ ollama_url = "http://localhost:11434"
 # code (adr 3000, handoff 4000, skill 4000, reader 6000 characters); a key here overrides one.
 # Over its cap, a file created on or after `since` is blocking and an older one is advisory.
 since = 2026-12-14
+
+[layout]
+home = ["brain", "work"]
+brain = [
+  ".agents",
+  ".claude",
+  ".obsidian",
+  "atlas",
+  "cockpit",
+  "control",
+  "docs",
+  "jobs",
+  "kgme",
+  "logs",
+  "memory",
+  "mods",
+  "roles",
+  "skills",
+  "tests",
+]
