@@ -28,6 +28,7 @@ import datetime
 import re
 from pathlib import PurePosixPath
 
+from kgme import constitution
 from kgme.lint import Finding
 
 CLASS = "advisory"
@@ -289,17 +290,40 @@ def check_paths(
     return found
 
 
-def check_map(claude_text: str, existing: frozenset[str], cls: str = CLASS) -> list[Finding]:
+def check_map(
+    claude_text: str,
+    existing: frozenset[str],
+    cls: str = CLASS,
+    name: str = constitution.LINK,
+) -> list[Finding]:
     """Each top-level folder in `CLAUDE.md`'s repository map exists or is marked later."""
     match = re.search(r"^## Repository map\s*$.*?```\n(.*?)```", claude_text, re.M | re.S)
     if not match:
-        return [Finding("CLAUDE.md", "coherence-map", cls, "no repository map found")]
+        return [Finding(name, "coherence-map", cls, "no repository map found")]
     found: list[Finding] = []
     for line in match.group(1).splitlines():
         folder = MAP_LINE.match(line)
         if folder and folder.group(1) not in existing and "(later" not in line:
             message = f"map lists `{folder.group(1)}/`, which neither exists nor is marked later"
-            found.append(Finding("CLAUDE.md", "coherence-map", cls, message))
+            found.append(Finding(name, "coherence-map", cls, message))
+    return found
+
+
+def check_constitution(tracked: dict[str, str | None], human: tuple[str, ...]) -> list[Finding]:
+    if constitution.FILE not in tracked or tracked[constitution.FILE] is not None:
+        return []
+    found: list[Finding] = []
+    for path, target in sorted(tracked.items()):
+        if path == constitution.LINK and target != constitution.FILE:
+            message = f"is not a link to {constitution.FILE}, which holds the constitution"
+        elif path not in constitution.NAMES and target is None:
+            message = f"is a regular file; agent instructions go in {constitution.FILE}"
+        else:
+            continue
+        found.append(Finding(path, "coherence-constitution", "blocking", message))
+    if constitution.FILE not in human:
+        message = f"`[hooks] human_paths` does not name {constitution.FILE}, the constitution"
+        found.append(Finding("kgme.toml", "coherence-constitution", "blocking", message))
     return found
 
 
@@ -311,10 +335,11 @@ def check_tree(
     design: frozenset[str] = frozenset(),
     regenerable: tuple[str, ...] = (),
     passes: dict[str, tuple[str, object]] | None = None,
+    name: str = constitution.LINK,
+    tracked: dict[str, str | None] | None = None,
+    human: tuple[str, ...] = (),
     cls: str = CLASS,
 ) -> list[Finding]:
-    """All the checks, in the order the module docstring states, each finding of `cls` but
-    `completed`'s, which is always advisory."""
     return [
         *check_handoffs(handoffs, existing, cls),
         *check_completed(handoffs, passes or {}),
@@ -328,5 +353,6 @@ def check_tree(
             declared_folders(claude_text),
             regenerable,
         ),
-        *check_map(claude_text, existing, cls),
+        *check_map(claude_text, existing, cls, name),
+        *check_constitution(tracked or {}, human),
     ]
