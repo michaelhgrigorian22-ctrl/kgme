@@ -5,7 +5,8 @@ created: 2026-12-28T19:42:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: abandoned
+reason: "its trial of 2026-12-30 caught no more faults than the live prompt and took longer"
 depends_on: [HANDOFF-0173]
 ---
 
