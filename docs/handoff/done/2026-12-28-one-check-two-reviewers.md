@@ -5,7 +5,9 @@ created: 2026-12-28T19:40:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-30T19:57:48-07:00
+report: docs/audit/2026-12-28-one-check-two-reviewers.md
 depends_on: []
 ---
 
