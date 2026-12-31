@@ -48,7 +48,7 @@ class ClaudeAdapter:
             f"Task {task.name} of {task.handoff} ({handoff_path}), adopted by Michou, is yours "
             f"in this workspace. Outputs: {', '.join(task.outputs)}. Acceptance check: "
             f"`{task.acceptance}`, red now, green when you are done. {task.description}\n"
-            f"Execute it under CLAUDE.md with nobody watching, by these exact commands, the "
+            f"Execute it under AGENTS.md with nobody watching, by these exact commands, the "
             f"only git and review forms this level allows, one path per call and a file under "
             f"a folder Output by its own path (a staging or commit call naming two paths, a "
             f"bare commit and a review without the project flag are refused): build inside "

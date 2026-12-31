@@ -15,7 +15,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from kgme import ledger, mods, paths, review_io
+from kgme import constitution, ledger, mods, paths, review_io
 from kgme.frontmatter import parse_frontmatter
 from kgme.session_logic import (  # noqa: F401 - the launcher's pure half, re-exported
     AUTHORS,
@@ -60,7 +60,7 @@ def read_handoff(base: Path, settings: dict, handoff: str) -> str:
         where = source.relative_to(base).as_posix()
         raise ValueError(
             f"{handoff} is not executable: {where}, status {data.get('status')}, "
-            f"from {data.get('from')} (CLAUDE.md: open, at the top, from cowork or michou)"
+            f"from {data.get('from')} (AGENTS.md: open, at the top, from cowork or michou)"
         )
     return text
 
@@ -72,10 +72,7 @@ def uv_env(workspace: Path) -> dict[str, str]:
 
 
 def read_committed_claude_md(main: Path) -> str:
-    """Effect: the main checkout's committed `CLAUDE.md` (`git show HEAD:CLAUDE.md`), which a
-    `loose` run carries because it loads no project settings and so no project rules (Cowork's
-    ruling on F18); `ValueError` when there is none."""
-    return read_committed(main, "CLAUDE.md")
+    return constitution.read_from_commit(main)[1]
 
 
 SKILL = "skills/kgme-atlas/SKILL.md"
@@ -101,8 +98,9 @@ def read_carried_prompt(
     be built is left out and its reason recorded: it is an aid, never a reason to refuse."""
     from kgme import atlas_read
 
-    parts = [read_committed_claude_md(main)]
-    record: dict = {"carried": ["CLAUDE.md"]}
+    name, text = constitution.read_from_commit(main)
+    parts = [text]
+    record: dict = {"carried": [name]}
     rules_text, rules_error = read_rules(main)
     if rules_text:
         parts.append(rules_text)

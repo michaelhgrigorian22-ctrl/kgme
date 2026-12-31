@@ -294,7 +294,7 @@ def execution_request(handoff: str, path: str, findings: str = "") -> str:
     """Pure: the one line a fresh session is given (review cycle 1 F1), as Michou gives it:
     the handoff and its path; the rest is the committed CLAUDE.md `loose` carries."""
     return (
-        f"{handoff} is open and adopted by Michou: {path}. Execute it under CLAUDE.md, to its "
+        f"{handoff} is open and adopted by Michou: {path}. Execute it under AGENTS.md, to its "
         "close or its report, with nobody watching.\n"
     )
 
