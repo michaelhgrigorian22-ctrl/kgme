@@ -18,6 +18,9 @@ def add_parser(subcommands: argparse._SubParsersAction) -> None:
     review_parser.add_argument(
         "--second", action="store_true", help="review a diff that has a PASS, with another model"
     )
+    review_parser.add_argument(
+        "--also", metavar="MODEL", help="a second reviewer, side by side on one full check"
+    )
     review_parser.add_argument("--arbiter", help="who rules on disputes; default from kgme.toml")
     review_parser.add_argument(
         "--dispositions", help="file: the builder's dispositions of prior findings"
@@ -58,7 +61,7 @@ def add_parser(subcommands: argparse._SubParsersAction) -> None:
 def read_nous_refusal(
     unit: str, reviewer: str, patch: str, settings: dict, places: "Places"
 ) -> str:
-    from kgme import crew, land_io, ledger, nous_review, review
+    from kgme import nous_review, review, review_pair
 
     model = review.nous_model(reviewer)
     try:
@@ -67,21 +70,13 @@ def read_nous_refusal(
         return str(error)
     if not review.recorded_whole(review.intent_line(unit, 1, "0" * 16, reviewer), reviewer):
         return review.NOT_RECORDED
-    handoff, task = crew.split_unit(unit)
-    branch = f"crew/{handoff}/{task}" if task else crew.integration_branch(handoff)
-    recorded = ledger.read(places.dirs, stream="ledger")
-    built = land_io.read_builders(settings, places.root, recorded, branch).get(unit, ())
-    own = land_io.read_unit_record(settings, places.root, unit) or {}
-    for builder in dict.fromkeys([*built, str(own.get("model") or "")]):
-        if builder and review.same_model(reviewer, builder):
-            return f"the reviewer {reviewer} is the builder {builder}"
-    return ""
+    return review_pair.read_builder_refusal(unit, reviewer, settings, places)
 
 
 def run(args: argparse.Namespace) -> int:
     """One review cycle on the staged diff (HANDOFF-0029), or a ruling or override event. From a
     worktree it refuses before reading any diff (HANDOFF-0047 review cycle 3 F12)."""
-    from kgme import cli, config, ledger, paths, review, review_io, review_run
+    from kgme import cli, config, gate, ledger, paths, review, review_io, review_pair, review_run
     from kgme.checks import before_review
 
     started = datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -156,11 +151,22 @@ def run(args: argparse.Namespace) -> int:
         return 2
     # the settled rulings this cycle knew before its gate, named in its intent (cycle 2 F8)
     seen = review.loop_state(review_io.read_handoff_events(args.handoff, places.dirs)).rulings
-    if through_nous:
-        refused = read_nous_refusal(args.handoff, model, patch, settings, places)
+    paired = args.also is not None
+    models = (model, args.also) if paired else (model,)
+    if paired:
+        refused = review_pair.flag_refusal(args.second, args.skip_check)
+        refused = refused or review_pair.read_refusal(args.handoff, models, patch, settings, places)
         if refused:
             print(f"kgme review: {refused}", file=sys.stderr)
             return 2
+    for named in models:
+        if review.route_for(named) != review.NOUS_ROUTE:
+            continue
+        refused = read_nous_refusal(args.handoff, named, patch, settings, places)
+        if refused:
+            print(f"kgme review: {refused}", file=sys.stderr)
+            return 2
+    leaned, tree = "", ""
     if args.second:
         known = review_io.read_handoff_events(args.handoff, places.dirs)
         refused = review.second_refusal(known, review_io.sha256_text(patch), model)
@@ -172,15 +178,30 @@ def run(args: argparse.Namespace) -> int:
         if checked.refusals:
             print("\n".join(checked.lines()))
             return before_review.REFUSED
-        code, output, tree = review_io.run_make_check(places.tree, since=started)
-        if code != 0:
-            print(output[-1500:], file=sys.stderr)
-            print("kgme review: make check failed; a red gate is not reviewed", file=sys.stderr)
-            return review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
-        review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
+        leaned = review_pair.read_reusable(args.handoff, places) if args.second else ""
+        if leaned:
+            print(f"kgme review: no check runs; this tree was full and green in gate {leaned}")
+        else:
+            scope = {"scope": gate.FULL} if paired else {}
+            code, output, tree = review_io.run_make_check(places.tree, since=started, **scope)
+            if code != 0:
+                print(output[-1500:], file=sys.stderr)
+                print("kgme review: make check failed; a red gate is not reviewed", file=sys.stderr)
+                return review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
+            review_run.write_gate(args.handoff, code, output, places, arbiter, tree)
     dispositions = review_io.read_text(Path(args.dispositions)) if args.dispositions else ""
+    contract, known = cli.read_task_contract(args.handoff, settings), tuple(sorted(seen))
+    if paired:
+        history = review_io.read_handoff_events(args.handoff, places.dirs)
+        leaned, on = review_pair.standing_gate(history)
+        if not args.dry_run and not review.same_tree(tree, on):
+            print(f"kgme review: {review_pair.NO_GATE}", file=sys.stderr)
+            return 2
+        return review_pair.run_pair(
+            args.handoff, models, dispositions, patch, places, args.dry_run, arbiter, known,
+            contract, leaned,
+        )  # fmt: skip
     return review_run.run_cycle(
         args.handoff, model, dispositions, patch, places, args.dry_run, arbiter=arbiter,
-        rulings_seen=tuple(sorted(seen)), contract=cli.read_task_contract(args.handoff, settings),
-        second=args.second,
+        rulings_seen=known, contract=contract, second=args.second, gate_id=leaned,
     )  # fmt: skip

@@ -37,6 +37,8 @@ OPEN_WEIGHT = re.compile(
 NEVER_REVIEWS = "is an open-weight model; it writes code and never reviews (data.open-weight)"
 NOT_RECORDED = "the ledger cannot hold this reviewer's name whole; nothing is sent"
 SECOND_TOKEN = " second=yes"
+PAIR_TOKEN = " pair=yes"
+GATE_NAMED = re.compile(r"\sgate=(?P<id>\S*)")
 FAILING_TOKEN = re.compile(r"\bfailing=(?P<count>\d+)")
 TREE_CHARS = 32
 TREE_TOKEN = re.compile(rf"\btree=(?P<tree>[0-9a-f]{{{TREE_CHARS}}})\b")
@@ -178,6 +180,20 @@ def intent_line(handoff: str, cycle: int, sha: str, reviewer: str) -> str:
     return f"review:{handoff} cycle {cycle} route={route} sha={sha[:16]} reviewer={reviewer}"
 
 
+def gate_token(gate_id: str) -> str:
+    return f" gate={gate_id}" if gate_id else ""
+
+
+def named_gate(summary: str) -> str | None:
+    found = GATE_NAMED.search(summary)
+    return found["id"] if found else None
+
+
+def pair_of(intent: dict | None) -> str:
+    summary = (intent or {}).get("summary") or ""
+    return (named_gate(summary) or "") if PAIR_TOKEN in summary else ""
+
+
 def recorded_whole(line: str, reviewer: str) -> bool:
     kept = events.clip(events.redact(line))
     found = REVIEWER_TOKEN.search(kept)
@@ -310,6 +326,8 @@ def loop_state(handoff_events: list[dict]) -> LoopState:
     active_halt = False
     last_audit: str | None = None
     total = 0
+    pairs = {e["id"]: pair_of(e) for e in ordered if e["kind"] == "intent"}
+    last_pair = ""
     for event in ordered:
         key = event["key"] or ""
         if event["kind"] == "intent" and (named := RULED_TOKEN.search(event["summary"] or "")):
@@ -346,12 +364,19 @@ def loop_state(handoff_events: list[dict]) -> LoopState:
                 if i in ruled_at and started > ruled_at[i] and reviewed not in seen_before[i]
                 and (knew is None or i in knew)
             )  # fmt: skip
+            audit = AUDIT_TOKEN.search(event["summary"])
+            pair = pairs.get(event.get("ref") or "", "")
+            if pair and pair == last_pair and cycles:
+                cycles[-1] = cycles[-1] | current
+                if audit:
+                    last_audit = f"{last_audit}, {audit['audit']}" if last_audit else audit["audit"]
+                continue
+            last_pair = pair
             cycles.append(current)
             by = seconds.get(event.get("ref") or "")
             shas.append(f"{reviewed}@{by}" if by and reviewed else reviewed)
             every_sha.append(reviewed)
             total += 1
-            audit = AUDIT_TOKEN.search(event["summary"])
             last_audit = audit["audit"] if audit else last_audit
     if not cycles:
         halt, reason = _gate_halt(gates)

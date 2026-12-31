@@ -175,10 +175,12 @@ def gate_env(environ: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in environ.items() if not k.startswith(GATE_STRIPS)}
 
 
-def run_make_check(root: Path, since: str | None = None) -> tuple[int, str, str]:
+def run_make_check(
+    root: Path, since: str | None = None, scope: str = gate.DIFF
+) -> tuple[int, str, str]:
     before = run_tree_snapshot(root)
     argv = ["make", "check", *([f"{HOOK_ERRORS_SINCE}={since}"] if since else [])]
-    env = gate_env(dict(os.environ)) | {gate.SCOPE_VARIABLE: gate.DIFF}
+    env = gate_env(dict(os.environ)) | {gate.SCOPE_VARIABLE: scope}
     started = time.monotonic()
     done = subprocess.run(argv, capture_output=True, text=True, cwd=root, env=env)
     note = gate.trailer(time.monotonic() - started, gate.scope_of(done.stdout))
@@ -293,8 +295,18 @@ def read_next_audit_number(audit_dir: Path) -> int:
     return highest + 1
 
 
+def join_tables(tables: list[str]) -> str:
+    lines = [line for table in tables for line in table.splitlines()]
+    rows = [(line, found[0]) for line in lines if (found := review_parse.parse_rows(line))]
+    still = {f.id for _, f in rows if not f.resolved}
+    kept = [line for line, f in rows if not (f.resolved and f.id in still)]
+    return "\n".join([*lines[:2], *(kept or lines[2:3])])
+
+
 def read_audit_table(audit_dir: Path, audit_id: str) -> str:
     """The Findings table of the audit file carrying `audit_id`, empty if there is none."""
+    if ", " in audit_id:
+        return join_tables([read_audit_table(audit_dir, one) for one in audit_id.split(", ")])
     pattern = re.compile(rf"^id:\s*{re.escape(audit_id)}\s*$", re.MULTILINE)
     for path in audit_dir.glob("*.md"):
         text = read_text(path)
