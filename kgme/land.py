@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from kgme import lint, review
+from kgme import gate, lint, review
 from kgme.caps import check_caps, read_caps
 from kgme.frontmatter import parse_frontmatter
 from kgme.review import same_model
@@ -23,7 +23,7 @@ PROTECTED_FILES = (
     "kgme/review.py", "kgme/gate.py", "kgme/gate_run.py", "kgme/review_run.py",
     "kgme/review_io.py", "kgme/nous_review.py", "kgme/nous_send.py", "kgme/review_trial.py",
     "Makefile", "kgme/worker_lane.py", "kgme/cheap.py", "kgme/commands/review.py",
-    "kgme/crew_io.py", "kgme/nous_worker.py",
+    "kgme/crew_io.py", "kgme/nous_worker.py", "kgme/review_pair.py",
 )  # fmt: skip
 PROTECTED_PREFIXES = (
     "control/", "kgme/hooks/", "kgme/hermes_fence", "kgme/hermes_plugin/", ".claude/", ".codex/",
@@ -173,6 +173,11 @@ def block_on(digests: tuple[str, ...], blocks: dict[str, str]) -> str:
 
 def green_before(history: list[dict], intent_id: str) -> bool:
     earlier = [e for e in history if e["id"] < intent_id]
+    asked = next((e.get("summary") or "" for e in history if e["id"] == intent_id), "")
+    named = review.named_gate(asked)
+    if named is not None:
+        last = [e for e in earlier if gate.is_gate(e)][-1:]
+        return bool(last) and last[0]["id"] == named and gate.full_gate(last) is not None
     starts = [e["id"] for e in earlier if e["kind"] == "intent"]
     start = starts[-1] if starts else ""
     gates = [
