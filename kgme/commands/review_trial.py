@@ -10,7 +10,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="kgme review-trial", description="measure a reviewer on recorded diffs; no verdict"
     )
     parser.add_argument("--reviewer", required=True, help="a model id, or nous:<model>")
-    parser.add_argument("--cases", required=True, help="a TOML file of [[case]] tables")
+    parser.add_argument("--cases", required=True, help="TOML: [[case]] tables, optional prompt")
     return parser
 
 
@@ -29,8 +29,9 @@ def run_named(reviewer: str, cases: str) -> int:
         print(f"kgme review trial: {refused}", file=sys.stderr)
         return 2
     try:
-        text = Path(cases).read_text(encoding="utf-8")
-        return review_trial.run_trial(text, reviewer, review_run.read_places(False))
+        path = Path(cases)
+        text, places = path.read_text(encoding="utf-8"), review_run.read_places(False)
+        return review_trial.run_trial(text, path.parent, reviewer, places)
     except (OSError, ValueError) as error:
         print(f"kgme review trial: {error}", file=sys.stderr)
         return 2
