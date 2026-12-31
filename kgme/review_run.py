@@ -218,7 +218,7 @@ def cycle_steps(
     sha = review_io.sha256_text(patch_text)
     tokens = review.gate_token(leaned) + (review.PAIR_TOKEN if side else "")
     head = review.intent_line(handoff, cycle, sha, model) + tokens
-    if leaned and not review.recorded_whole(head, model):
+    if not review.recorded_whole(head, model):
         print(f"kgme review: {review.NOT_RECORDED}")
         return 2
     # the settled rulings known before the gate (from the CLI), else at the cycle's start
@@ -256,9 +256,6 @@ def cycle_steps(
             prompt = nous_review.read_text_to_send(named, handoff, patch_text, places, asked)
         except ValueError as error:
             print(f"kgme review: {error}")
-            return 2
-        if not review.recorded_whole(review.intent_line(handoff, cycle, sha, model), model):
-            print(f"kgme review: {review.NOT_RECORDED}")
             return 2
 
         def run_other() -> tuple[int, str, str]:
@@ -331,8 +328,9 @@ def cycle_steps(
             findings = review_parse.merge_reclassification(findings, review_parse.parse_rows(text))
             raw += "\n\n## Reclassification\n\n" + text
     yield
-    if side:
-        findings, raw = review_pair.read_renumbered(handoff, findings, prior, raw, places)
+    if side or second:
+        shown = read_kept_rows(handoff, prior, raw, places) if second else prior
+        findings, raw = review_pair.read_renumbered(handoff, findings, shown, raw, places)
     findings = review_parse.apply_rulings(
         review_parse.default_unclassed_to_advisory(findings), state.rulings
     )
@@ -394,6 +392,17 @@ def cycle_steps(
         return 0 if verdict_word == "PASS" else 1
     write_halt(handoff, state, findings, arbiter, places, audit_path, f"cycle {cycle}", audit_id)
     return 3
+
+
+def read_kept_rows(unit: str, prior: str, raw: str, places: Places) -> str:
+    used = review_pair.read_used_ids(review_io.read_handoff_events(unit, places.dirs), places)
+    placed = {(f.id, f.where) for f in review_parse.parse_rows(prior)}
+    return "\n".join(
+        line
+        for line in (review_parse.section(raw, "Findings") or "").splitlines()
+        for f in review_parse.parse_rows(line)
+        if f.id not in used or (f.id, f.where) in placed
+    )
 
 
 def write_uncounted(
