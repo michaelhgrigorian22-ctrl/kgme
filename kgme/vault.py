@@ -20,12 +20,12 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from kgme import caps, coherence, config
+from kgme import caps, coherence, config, constitution
 from kgme.frontmatter import parse_frontmatter
 
 DESIGN_REFS = ("design", "origin/design")
 RENAME_SIMILARITY = 90
-LIVE_SINGLE = ("CLAUDE.md", "README.md", "docs/README.md", "docs/STATUS.md")
+LIVE_SINGLE = ("README.md", "docs/README.md", "docs/STATUS.md")
 LIVE_FOLDERS = ("docs/readers", "docs/plans")
 
 
@@ -188,6 +188,11 @@ def read_regenerable(base: Path) -> tuple[str, ...]:
     return tuple(entry for entries in targets.values() for entry in entries)
 
 
+def read_human_paths(base: Path) -> tuple[str, ...]:
+    hooks = config.read_config(base / "kgme.toml").get("hooks", {})
+    return tuple(hooks.get("human_paths", ()))
+
+
 def read_handoffs(base: Path) -> list[tuple[str, dict, str]]:
     """Every handoff under `docs/handoff/` as `(repo-relative path, frontmatter, body)`; one
     whose frontmatter does not parse is the schema check's finding, not this one's."""
@@ -213,21 +218,22 @@ def read_coherence_inputs(
     frozenset[str],
     tuple[str, ...],
     dict[str, tuple[str, object]],
+    str,
+    dict[str, str | None],
+    tuple[str, ...],
 ]:
-    """The handoffs, the live documents (`CLAUDE.md`, the two READMEs, `STATUS.md`, the
-    readers, the plans, the open handoffs), the index's paths, `CLAUDE.md`'s text, the
-    `design` branch's paths, the clean targets, and each handoff's latest PASS review, in
-    the order `kgme.coherence.check_tree` takes them."""
     handoffs = read_handoffs(base)
+    name, text = constitution.read_from_disk(base)
     rels = [rel for rel in LIVE_SINGLE if (base / rel).is_file()]
     for folder in LIVE_FOLDERS:
         rels += [p.relative_to(base).as_posix() for p in sorted((base / folder).glob("*.md"))]
     rels += [rel for rel, data, _ in handoffs if data.get("status") == "open"]
-    documents = [(rel, (base / rel).read_text(encoding="utf-8")) for rel in rels]
-    claude = (base / "CLAUDE.md").read_text(encoding="utf-8")
+    documents = [(name, text)]
+    documents += [(rel, (base / rel).read_text(encoding="utf-8")) for rel in rels]
     existing, design = read_existing_paths(base), read_design_paths(base)
-    passes = read_passes(base)
-    return handoffs, documents, existing, claude, design, read_regenerable(base), passes
+    regenerable, passes = read_regenerable(base), read_passes(base)
+    tracked, human = constitution.read_tracked(base), read_human_paths(base)
+    return handoffs, documents, existing, text, design, regenerable, passes, name, tracked, human
 
 
 def read_passes(base: Path) -> dict[str, tuple[str, object]]:
