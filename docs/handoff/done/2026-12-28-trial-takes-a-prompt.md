@@ -5,7 +5,9 @@ created: 2026-12-28T19:41:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: done
+completed: 2026-12-30T19:34:39-07:00
+report: docs/audit/2026-12-28-trial-takes-a-prompt.md
 depends_on: []
 ---
 
