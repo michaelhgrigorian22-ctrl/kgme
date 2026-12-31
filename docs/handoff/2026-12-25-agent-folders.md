@@ -20,14 +20,14 @@ Second of two, after 0148, whose guard change lets a builder edit `CLAUDE.md`.
 
 ## What
 1. **The folder,** by department, then role:
-   - `CLAUDE.md`: objective, done state, steps, never-list; 4,000 characters. `AGENTS.md` links to it.
+   - `AGENTS.md`: objective, done state, steps, never-list; 4,000 characters. `CLAUDE.md` is a link to it, never a file (Michou, 2026-12-30; HANDOFF-0179).
    - `role.toml`: today's fields, plus `workers`, `rules` (topics) and `boot_limit`.
    - `rubric.md`, `lessons.md`, `evals/`.
    - `runs/<run id>/`, ignored by git: the brief, what was loaded, the output. Code is still built in worktrees.
 2. **Move the five roles** (planner, builder, integrator, auditor, conductor) with `git mv`, their skills included. `roles/` goes. `skills/` keeps only what several agents share.
 3. **Managers and workers.** A manager returns a task list; code refuses an agent outside its `workers`, a fourth level or a cycle, then starts each one through `kgme agent run`.
 4. **`kgme agent boot <id>`** prints every file the agent loads, home-level files included, with sizes and the total, and exits 1 over `boot_limit`. Lint holds the repository's part.
-5. **`CLAUDE.md` at the root, at most 4,000 characters:** the non-negotiables, what counts as an instruction, the map, where the rules are. All else goes to the rules page or to one agent's folder.
+5. **`AGENTS.md` at the root, at most 4,000 characters:** the non-negotiables, what counts as an instruction, the map, where the rules are. All else goes to the rules page or to one agent's folder.
 6. **The conductor's folder is the source of its skill.** The profile's copy is sorted line by line: a rule, a check to build, a reference opened on demand, or dropped. The report holds the table.
 7. **`kgme agent new`** writes this shape, so the next department starts from it.
 
@@ -39,7 +39,8 @@ Second of two, after 0148, whose guard change lets a builder edit `CLAUDE.md`.
 - No live file names a path under `roles/`.
 
 ## Outputs
-- `agents/`, `roles/`, `skills/`, `CLAUDE.md`, `README.md`, `.gitignore`
+- `agents/`, `roles/`, `skills/`, `AGENTS.md`, `README.md`, `.gitignore`
+- `kgme.toml`: `[layout]` lists `agents` and drops `roles` (HANDOFF-0178)
 - `kgme/roles.py`, `kgme/roles_io.py`, `kgme/roles_run.py`, `kgme/skills.py`, `kgme/coherence.py`, `kgme/atlas.py`, `kgme/atlas_read.py`, `kgme/crew_io.py`, `kgme/session_read.py`, `kgme/commands/agent.py`
 - `tests/test_agent_folders.py`, `tests/test_boot.py`, `tests/roletools.py`
 - one report under `docs/audit/`
