@@ -28,7 +28,7 @@ import random
 import re
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -40,6 +40,7 @@ from kgme import (
     nous_review,
     review,
     review_io,
+    review_pair,
     review_parse,
     review_text,
 )
@@ -158,7 +159,11 @@ def run_reviewer_attempts(
     return None, ""
 
 
-def run_cycle(
+def run_cycle(*given, **named) -> int:
+    return review_pair.run_steps(cycle_steps(*given, **named))
+
+
+def cycle_steps(
     handoff: str,
     model: str,
     dispositions: str,
@@ -171,7 +176,9 @@ def run_cycle(
     contract: str = "",
     second: bool = False,
     is_plan: bool = False,
-) -> int:
+    gate_id: str = "",
+    side: review_pair.Side | None = None,
+) -> Generator[None, None, int]:
     """One cycle. Returns the exit code; prints the verdict line (on a BLOCK followed by the
     audit's findings table, HANDOFF-0103), then the escalation packet on a halt.
     `contract` is a crew task's own terms (its Outputs, acceptance check and description),
@@ -203,15 +210,27 @@ def run_cycle(
             f"the builder's answer to cycle {cycle - 1}"
         )
         return 2
+    leaned = review_pair.gate_to_name(history, gate_id)
+    if leaned is None:
+        print(f"kgme review: {review_pair.STALE_GATE}")
+        return 2
+    desk = side.desk(places) if side else places
     sha = review_io.sha256_text(patch_text)
+    tokens = review.gate_token(leaned) + (review.PAIR_TOKEN if side else "")
+    head = review.intent_line(handoff, cycle, sha, model) + tokens
+    if leaned and not review.recorded_whole(head, model):
+        print(f"kgme review: {review.NOT_RECORDED}")
+        return 2
     # the settled rulings known before the gate (from the CLI), else at the cycle's start
     known = rulings_seen if rulings_seen is not None else tuple(sorted(state.rulings))
-    patch_path = review_io.unit_file(places.scratch, handoff, ".patch")
+    patch_path = review_io.unit_file(desk.scratch, handoff, ".patch")
     # from a workspace (HANDOFF-0048), the reviewer reads in that tree: the patch and its
     # hash are written there too, under its own scratch, so the prompt's paths hold
     shown_patch = patch_path
     if places.workspace is not None:
-        shown_patch = review_io.unit_file(places.tree / "logs" / "scratch", handoff, ".patch")
+        kept = places.tree / "logs" / "scratch"
+        kept = side.folder(kept) if side else kept
+        shown_patch = review_io.unit_file(kept, handoff, ".patch")
     prior = ""
     if state.last_audit:
         prior = review_io.read_audit_table(places.audit_dir, state.last_audit)
@@ -243,7 +262,7 @@ def run_cycle(
             return 2
 
         def run_other() -> tuple[int, str, str]:
-            return nous_review.run_attempt(named, handoff, patch_text, places, asked)
+            return nous_review.run_attempt(named, handoff, patch_text, desk, asked)
 
     if dry_run:
         print(
@@ -258,6 +277,9 @@ def run_cycle(
         print(line)
     if checked.refusals:
         return before_review.REFUSED
+    yield
+    if side:
+        history = review_io.read_handoff_events(handoff, places.dirs)
     review_io.write_text(patch_path, patch_text)
     review_io.write_text(patch_path.with_suffix(".sha"), sha[:16] + "\n")
     review_io.write_text(patch_path.with_suffix(".dispositions"), dispositions)
@@ -272,15 +294,15 @@ def run_cycle(
             handoff,
             key,
             parent,
-            f"{review.intent_line(handoff, cycle, sha, model)}"
-            f"{review.SECOND_TOKEN if second else ''} ruled={','.join(known) or '-'}",
+            f"{head}{review.SECOND_TOKEN if second else ''} ruled={','.join(known) or '-'}",
         ),
         places.dirs,
     )
     parent = parent or intent_id
     write_evidence(places, handoff, intent_id, patch_text, dispositions)
+    yield
     parsed, raw = run_reviewer_attempts(
-        prompt, model, places, handoff, key, parent, intent_id, cycle, backoff, run_other
+        prompt, model, desk, handoff, key, parent, intent_id, cycle, backoff, run_other
     )
     if parsed is None:
         print("reviewer tooling exhausted; recorded, not counted; run again later")
@@ -302,12 +324,15 @@ def run_cycle(
             review_io.render_prompt(RECLASSIFY, {"IDS": ids, "REVIEW": raw}),
             model,
             places.tree,
-            review_io.unit_file(places.scratch, handoff, "-retry.md"),
-            review_io.unit_file(places.scratch, handoff, "-retry.jsonl"),
+            review_io.unit_file(desk.scratch, handoff, "-retry.md"),
+            review_io.unit_file(desk.scratch, handoff, "-retry.jsonl"),
         )
         if code == 0:
             findings = review_parse.merge_reclassification(findings, review_parse.parse_rows(text))
             raw += "\n\n## Reclassification\n\n" + text
+    yield
+    if side:
+        findings, raw = review_pair.read_renumbered(handoff, findings, prior, raw, places)
     findings = review_parse.apply_rulings(
         review_parse.default_unclassed_to_advisory(findings), state.rulings
     )
@@ -333,7 +358,7 @@ def run_cycle(
     payload_ref, digest = review_io.write_payload(
         places.payloads,
         f"{audit_id}-stream.jsonl",
-        review_io.read_text(review_io.unit_file(places.scratch, handoff, "-out.jsonl")),
+        review_io.read_text(review_io.unit_file(desk.scratch, handoff, "-out.jsonl")),
         places.root,
     )
     summary = review.summary_line(handoff, cycle, verdict_word, sha, findings, audit_id)
@@ -359,8 +384,11 @@ def run_cycle(
                 places.dirs,
             )
     print(f"{verdict_word}: {review_io.shown(audit_path, places.root)}")
-    if verdict_word == "BLOCK":  # the builder cannot read the main checkout's audit (0103)
+    if side or verdict_word == "BLOCK":  # the builder cannot read the main checkout's audit (0103)
         print((review_parse.section(audit_body, "Findings") or "").strip())
+    if side:
+        side.ended = review_pair.Ended(verdict_word, findings, audit_id, audit_path)
+        return 0 if verdict_word == "PASS" else 1
     state = review.loop_state(review_io.read_handoff_events(handoff, places.dirs))
     if not state.halt:
         return 0 if verdict_word == "PASS" else 1
@@ -534,7 +562,15 @@ def read_evidence(
     ]  # fmt: skip
     if not cycles:
         return None, "no reviewed cycle to arbitrate"
-    last = cycles[-1]
+    answers = review_pair.last_answers(history, cycles)
+    read = [read_bundle(places, handoff, answer, finding_id) for answer in answers]
+    still = [one for one in read if one[0] and review_pair.is_open_row(one[0][2])]
+    return next(iter([*still, *(one for one in read if one[0]), *read]))
+
+
+def read_bundle(
+    places: Places, handoff: str, last: dict, finding_id: str
+) -> tuple[tuple[str, str, str] | None, str]:
     sha = review.SHA_TOKEN.search(last["summary"])["sha"]
     if not last.get("ref"):
         return None, f"the reviewed cycle of diff {sha} names no attempt; its evidence is missing"
