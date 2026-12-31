@@ -83,6 +83,14 @@ def run(args: argparse.Namespace) -> int:
         from kgme import roles_io  # every role under roles/, index or tree (HANDOFF-0071)
 
         findings += roles_io.read_findings(base, settings, index=not args.all)
+    if not args.root and base == paths.root():
+        from kgme import layout_read
+
+        try:
+            findings += layout_read.read_findings(base, settings)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"kgme lint: the folders could not be read: {error}", file=sys.stderr)
+            return 2
     for finding in findings:
         if args.quiet and finding.cls != "blocking":
             continue
