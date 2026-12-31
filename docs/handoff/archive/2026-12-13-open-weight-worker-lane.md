@@ -5,7 +5,8 @@ created: 2026-12-13T19:33:00-08:00
 from: michou
 to: claude-code
 tier: 2
-status: open
+status: abandoned
+reason: "replaced by HANDOFF-0165 and HANDOFF-0168"
 depends_on: [HANDOFF-0107, HANDOFF-0108]
 ---
 
